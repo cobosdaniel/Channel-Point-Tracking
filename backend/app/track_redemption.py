@@ -229,13 +229,16 @@ def run_tracker_for_streamer(streamer, shutdown_event=None):
 
                 logger.info("%s redeemed by %s (session=%s)", reward_title, user_name, db_session_id)
 
-                save_redemption(
+                inserted = save_redemption(
                     event_id, broadcaster_id,
                     user_id, user_name,
                     reward_id, reward_title,
                     redeemed_at, status,
                     session_id=db_session_id,
                 )
+                if not inserted:
+                    logger.debug("Skipping uninserted redemption %s", event_id)
+                    return
 
                 notify_backend(broadcaster_id, "redemption", {
                     "user_id":      user_id,

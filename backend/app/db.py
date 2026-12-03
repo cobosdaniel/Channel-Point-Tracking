@@ -142,19 +142,33 @@ def save_redemption(
     event_id, twitch_user_id, user_id, user_name,
     reward_id, reward_title, redeemed_at, status,
     session_id=None,
-):
+) -> bool:
+    """Return True only for a newly inserted, committed redemption.
+
+    Deduplication relies on the unique event_id key in redemptions.
+    Ignored inserts return False; database errors propagate to the caller.
+    """
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
+    cursor = None
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
         INSERT IGNORE INTO redemptions
         (event_id, twitch_user_id, user_id, user_name,
          reward_id, reward_title, redeemed_at, status, session_id)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-    """, (event_id, twitch_user_id, user_id, user_name,
-          reward_id, reward_title, redeemed_at, status, session_id))
-    conn.commit()
-    cursor.close()
-    conn.close()
+        """, (event_id, twitch_user_id, user_id, user_name,
+              reward_id, reward_title, redeemed_at, status, session_id))
+        inserted = cursor.rowcount == 1
+        conn.commit()
+        return inserted
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        if cursor is not None:
+            cursor.close()
+        conn.close()
 
 
 # ── Stream Sessions ────────────────────────────────────────────────────────────
