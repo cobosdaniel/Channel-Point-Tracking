@@ -57,13 +57,60 @@ export default function App() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
-    checkAuth();
+    const checkAuth = async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const exchangeToken = params.get("exchange_token");
+        if (exchangeToken) {
+          params.delete("exchange_token");
+          const newSearch = params.toString();
+          const newUrl = window.location.pathname + (newSearch ? `?${newSearch}` : "");
+          window.history.replaceState(null, "", newUrl);
 
-    document.addEventListener("click", handleOutsideClick);
-    return () => {
-      document.removeEventListener("click", handleOutsideClick);
+          // The backend sets a cookie (desktop) AND returns session_token in the body (iOS).
+          // iOS Safari's ITP blocks cross-origin Set-Cookie, so we store the token in
+          // localStorage and send it as an Authorization header on every subsequent request.
+          const exchangeResp = await fetch(`${API_BASE}/auth/exchange?token=${encodeURIComponent(exchangeToken)}`, {
+            method: "POST",
+            credentials: "include",
+          });
+          if (exchangeResp.ok) {
+            const exchangeData = await exchangeResp.json();
+            if (exchangeData.session_token) {
+              storeSessionToken(exchangeData.session_token);
+            }
+            // Tells the Dashboard to show the inactivity notice once for this login.
+            try {
+              sessionStorage.setItem("show_tracking_notice", "1");
+            } catch {
+              // sessionStorage unavailable — the dashboard banner still covers it
+            }
+          }
+        }
+
+        const response = await apiFetch("/api/me");
+
+        if (!response.ok) {
+          setUser(null);
+          setLoadingAuth(false);
+          return;
+        }
+
+        const data = await response.json();
+        setUser(data);
+      } catch (error) {
+        console.error("Auth check failed:", error);
+        setUser(null);
+      } finally {
+        setLoadingAuth(false);
+      }
     };
-  }, []);
+
+    checkAuth();
+    const handleOutsideClick = () => setMenuOpen(false);
+    document.addEventListener("click", handleOutsideClick);
+    return () => document.removeEventListener("click", handleOutsideClick);
+  }, [API_BASE]);
 
   // Escape is the keyboard equivalent of the outside-click that closes the profile menu.
   useEffect(() => {
@@ -83,55 +130,6 @@ export default function App() {
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [deleteConfirmOpen, deleting]);
-
-  const checkAuth = async () => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const exchangeToken = params.get("exchange_token");
-      if (exchangeToken) {
-        params.delete("exchange_token");
-        const newSearch = params.toString();
-        const newUrl = window.location.pathname + (newSearch ? `?${newSearch}` : "");
-        window.history.replaceState(null, "", newUrl);
-
-        // The backend sets a cookie (desktop) AND returns session_token in the body (iOS).
-        // iOS Safari's ITP blocks cross-origin Set-Cookie, so we store the token in
-        // localStorage and send it as an Authorization header on every subsequent request.
-        const exchangeResp = await fetch(`${API_BASE}/auth/exchange?token=${encodeURIComponent(exchangeToken)}`, {
-          method: "POST",
-          credentials: "include",
-        });
-        if (exchangeResp.ok) {
-          const exchangeData = await exchangeResp.json();
-          if (exchangeData.session_token) {
-            storeSessionToken(exchangeData.session_token);
-          }
-          // Tells the Dashboard to show the inactivity notice once for this login.
-          try {
-            sessionStorage.setItem("show_tracking_notice", "1");
-          } catch {
-            // sessionStorage unavailable — the dashboard banner still covers it
-          }
-        }
-      }
-
-      const response = await apiFetch("/api/me");
-
-      if (!response.ok) {
-        setUser(null);
-        setLoadingAuth(false);
-        return;
-      }
-
-      const data = await response.json();
-      setUser(data);
-    } catch (error) {
-      console.error("Auth check failed:", error);
-      setUser(null);
-    } finally {
-      setLoadingAuth(false);
-    }
-  };
 
   const handleLogout = async () => {
     try {
@@ -169,10 +167,6 @@ export default function App() {
   const toggleMenu = (e: React.MouseEvent) => {
     e.stopPropagation();
     setMenuOpen((prev) => !prev);
-  };
-
-  const handleOutsideClick = () => {
-    setMenuOpen(false);
   };
 
   const renderProfileMenu = () => {
