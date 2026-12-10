@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import QuickDateFilter from "../components/QuickDateFilter";
+import { ALL_TIME } from "../lib/dateFilter";
+import type { DateFilterState } from "../lib/dateFilter";
 import { useParams } from "react-router-dom";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
@@ -6,7 +9,6 @@ import Typography from "@mui/material/Typography";
 import Paper from "@mui/material/Paper";
 import Divider from "@mui/material/Divider";
 import Chip from "@mui/material/Chip";
-import Button from "@mui/material/Button";
 import TextField from "@mui/material/TextField";
 import Autocomplete from "@mui/material/Autocomplete";
 import List from "@mui/material/List";
@@ -51,29 +53,6 @@ type StreamStatus = {
   live:        boolean;
   started_at?: string;
 };
-
-type QuickMode = "month" | "year" | "all" | "custom";
-
-type DateFilterState = { mode: QuickMode; from: string; to: string };
-
-const ALL_TIME: DateFilterState = { mode: "all", from: "", to: "" };
-
-function toISODate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function monthRange() {
-  const now = new Date();
-  return { from: toISODate(new Date(now.getFullYear(), now.getMonth(), 1)), to: toISODate(now) };
-}
-
-function yearRange() {
-  const now = new Date();
-  return { from: toISODate(new Date(now.getFullYear(), 0, 1)), to: toISODate(now) };
-}
 
 const cardSx = {
   background: "rgba(21, 18, 40, 0.95)",
@@ -122,77 +101,6 @@ function EmptyState({ message }: { message: string }) {
   );
 }
 
-function QuickDateFilter({
-  value,
-  onChange,
-}: {
-  value: DateFilterState;
-  onChange: (next: DateFilterState) => void;
-}) {
-  const tabs: { mode: QuickMode; label: string }[] = [
-    { mode: "month",  label: "Month" },
-    { mode: "year",   label: "Year" },
-    { mode: "all",    label: "All Time" },
-    { mode: "custom", label: "Custom" },
-  ];
-
-  function selectMode(mode: QuickMode) {
-    if (mode === "month") return onChange({ mode, ...monthRange() });
-    if (mode === "year")  return onChange({ mode, ...yearRange() });
-    if (mode === "all")   return onChange({ mode, from: "", to: "" });
-    onChange({ mode, from: value.from, to: value.to });
-  }
-
-  const tabBtnSx = (active: boolean) => ({
-    fontSize: "11px", fontWeight: 600, minWidth: 0, px: 1.25, py: 0.4,
-    lineHeight: 1.4, textTransform: "none" as const, boxShadow: "none",
-    borderColor: active ? "#8b7bff" : "rgba(255,255,255,0.1)",
-    background: active ? "rgba(139,123,255,0.25)" : "rgba(255,255,255,0.03)",
-    color: active ? "#c5bcff" : "#6a5c80",
-    "&:hover": { background: active ? "rgba(139,123,255,0.35)" : "rgba(255,255,255,0.06)", boxShadow: "none" },
-  });
-
-  const inputSx = {
-    width: 130,
-    "& .MuiInputBase-root": { color: "#f4ecff", background: "rgba(255,255,255,0.06)", fontSize: "11px" },
-    "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(255,255,255,0.12)" },
-    "& input::-webkit-calendar-picker-indicator": { filter: "invert(0.7)" },
-  };
-
-  return (
-    <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", flexWrap: "wrap" }}>
-      {tabs.map((t) => (
-        <Button
-          key={t.mode}
-          size="small"
-          variant="outlined"
-          onClick={() => selectMode(t.mode)}
-          sx={tabBtnSx(value.mode === t.mode)}
-        >
-          {t.label}
-        </Button>
-      ))}
-      {value.mode === "custom" && (
-        <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-          <TextField
-            size="small" type="date" value={value.from}
-            onChange={(e) => onChange({ ...value, from: e.target.value })}
-            slotProps={{ htmlInput: { max: value.to || undefined, "aria-label": "From date" } }}
-            sx={inputSx}
-          />
-          <Typography sx={{ color: "#6a5c80", fontSize: "11px" }}>–</Typography>
-          <TextField
-            size="small" type="date" value={value.to}
-            onChange={(e) => onChange({ ...value, to: e.target.value })}
-            slotProps={{ htmlInput: { min: value.from || undefined, "aria-label": "To date" } }}
-            sx={inputSx}
-          />
-        </Stack>
-      )}
-    </Stack>
-  );
-}
-
 function RewardDropdown({
   value,
   options,
@@ -218,7 +126,7 @@ function RewardDropdown({
         "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(255,255,255,0.12)" },
         "& .MuiSvgIcon-root": { color: "#c5bcff" },
       }}
-      renderInput={(params: any) => (
+      renderInput={(params) => (
         <TextField
           {...params}
           placeholder="Search rewards"
@@ -266,8 +174,8 @@ export default function PublicView() {
           throw new Error(`No tracker found for "${login}".`);
         }
         setStatus(res.ok ? await res.json() : { live: false });
-      } catch (err: any) {
-        setError(err.message || "Something went wrong.");
+      } catch (err) {
+        setError(err instanceof Error && err.message ? err.message : "Something went wrong.");
       } finally {
         setLoading(false);
       }
@@ -278,15 +186,17 @@ export default function PublicView() {
   // ── Leaderboard fetch ───────────────────────────────────────────────────────
   useEffect(() => {
     if (!login || loading || error) return;
+    let cancelled = false;
     setPointsLoading(true);
     const params = new URLSearchParams();
     if (pointsFilter.from) params.set("from_date", pointsFilter.from);
     if (pointsFilter.to)   params.set("to_date",   pointsFilter.to);
     fetch(`${API_BASE}/api/public/${login}/points-leaderboard?${params}`)
       .then((r) => r.ok ? r.json() : [])
-      .then(setPointsEntries)
+      .then((data) => { if (!cancelled) setPointsEntries(data); })
       .catch(console.error)
-      .finally(() => setPointsLoading(false));
+      .finally(() => { if (!cancelled) setPointsLoading(false); });
+    return () => { cancelled = true; };
   }, [login, loading, error, pointsFilter.from, pointsFilter.to]);
 
   // ── Redemption Tracker: reward list ─────────────────────────────────────────
@@ -309,15 +219,17 @@ export default function PublicView() {
       setTrackerEntries([]);
       return;
     }
+    let cancelled = false;
     setTrackerLoading(true);
     const params = new URLSearchParams({ reward_id: selectedReward });
     if (trackerFilter.from) params.set("from_date", trackerFilter.from);
     if (trackerFilter.to)   params.set("to_date",   trackerFilter.to);
     fetch(`${API_BASE}/api/public/${login}/leaderboard?${params}`)
       .then((r) => r.ok ? r.json() : [])
-      .then(setTrackerEntries)
+      .then((data) => { if (!cancelled) setTrackerEntries(data); })
       .catch(console.error)
-      .finally(() => setTrackerLoading(false));
+      .finally(() => { if (!cancelled) setTrackerLoading(false); });
+    return () => { cancelled = true; };
   }, [login, loading, error, selectedReward, trackerFilter.from, trackerFilter.to]);
 
   // ── Streaks fetch — no date filter, streaks are a running total ─────────────

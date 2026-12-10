@@ -1,4 +1,7 @@
 import { useEffect, useState, useRef } from "react";
+import QuickDateFilter from "../components/QuickDateFilter";
+import { ALL_TIME } from "../lib/dateFilter";
+import type { DateFilterState } from "../lib/dateFilter";
 import { apiFetch } from "../lib/apiFetch";
 import Autocomplete from "@mui/material/Autocomplete";
 import TextField from "@mui/material/TextField";
@@ -122,6 +125,8 @@ const cardHeaderSx = {
   alignItems: "center",
   justifyContent: "space-between",
   minHeight: 56,
+  flexWrap: "wrap" as const,
+  gap: 1.5,
 };
 
 function SectionCard({
@@ -141,52 +146,11 @@ function SectionCard({
         <Typography variant="h6" sx={{ fontWeight: 600, color: "#f4ecff", fontSize: "15px" }}>
           {title}
         </Typography>
-        {action && <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>{action}</Box>}
+        {action && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minWidth: 0 }}>{action}</Box>}
       </Box>
       <Divider sx={{ borderColor: "rgba(255,255,255,0.07)" }} />
       <Box sx={{ p: 2.5 }}>{children}</Box>
     </Paper>
-  );
-}
-
-function DateRangeFilter({
-  from, to, onFromChange, onToChange,
-}: {
-  from: string; to: string;
-  onFromChange: (v: string) => void;
-  onToChange:   (v: string) => void;
-}) {
-  const inputSx = {
-    width: 130,
-    "& .MuiInputBase-root": {
-      color: "#f4ecff", background: "rgba(255,255,255,0.06)", fontSize: "11px",
-    },
-    "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(255,255,255,0.12)" },
-    "& input::-webkit-calendar-picker-indicator": { filter: "invert(0.7)" },
-  };
-  return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-      <TextField
-        size="small" type="date" value={from}
-        onChange={(e) => onFromChange(e.target.value)}
-        slotProps={{ htmlInput: { max: to || undefined, "aria-label": "From date" } }}
-        sx={inputSx}
-      />
-      <Typography sx={{ color: "#6a5c80", fontSize: "11px" }}>–</Typography>
-      <TextField
-        size="small" type="date" value={to}
-        onChange={(e) => onToChange(e.target.value)}
-        slotProps={{ htmlInput: { min: from || undefined, "aria-label": "To date" } }}
-        sx={inputSx}
-      />
-      {(from || to) && (
-        <Button
-          size="small"
-          onClick={() => { onFromChange(""); onToChange(""); }}
-          sx={{ minWidth: 0, p: "2px 6px", color: "#6a5c80", fontSize: "16px", lineHeight: 1 }}
-        >×</Button>
-      )}
-    </Box>
   );
 }
 
@@ -225,7 +189,7 @@ function RewardDropdown({
           color: "#c5bcff",
         },
       }}
-      renderInput={(params: any) => (
+      renderInput={(params) => (
         <TextField
           {...params}
           placeholder="Search rewards"
@@ -465,12 +429,12 @@ function StreamDateRangeHeader({
 
 function RedemptionsPerStreamCard({
   data, loading, offset, total, onOlder, onNewer,
-  from, to, onFromChange, onToChange,
+  filter, onFilterChange,
 }: {
   data: StreamRedemptionPoint[]; loading: boolean; offset: number; total: number;
   onOlder: () => void; onNewer: () => void;
-  from: string; to: string;
-  onFromChange: (v: string) => void; onToChange: (v: string) => void;
+  filter: DateFilterState;
+  onFilterChange: (value: DateFilterState) => void;
 }) {
   const [view, setView] = useState<"chart" | "list">("chart");
 
@@ -486,8 +450,8 @@ function RedemptionsPerStreamCard({
     <SectionCard
       title="Redemptions per Stream"
       action={
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-          <DateRangeFilter from={from} to={to} onFromChange={onFromChange} onToChange={onToChange} />
+        <Stack direction="row" useFlexGap spacing={1.5} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+          <QuickDateFilter value={filter} onChange={onFilterChange} />
           {data.length > 0 && (
             <Stack direction="row" spacing={0.5}>
               <Button size="small" onClick={() => setView("chart")} sx={toggleBtnSx(view === "chart")}>
@@ -596,16 +560,16 @@ function RewardPopularityBars({ data }: { data: RewardPopularity[] }) {
 }
 
 function RewardPopularityCard({
-  data, loading, from, to, onFromChange, onToChange,
+  data, loading, filter, onFilterChange,
 }: {
   data: RewardPopularity[]; loading: boolean;
-  from: string; to: string;
-  onFromChange: (v: string) => void; onToChange: (v: string) => void;
+  filter: DateFilterState;
+  onFilterChange: (value: DateFilterState) => void;
 }) {
   return (
     <SectionCard
       title="Reward Popularity"
-      action={<DateRangeFilter from={from} to={to} onFromChange={onFromChange} onToChange={onToChange} />}
+      action={<QuickDateFilter value={filter} onChange={onFilterChange} />}
     >
       <Typography sx={{ fontSize: "12px", color: "#6a5c80", mb: 1.5 }}>
         Ranked by redemptions — most common at the top, least likely at the bottom.
@@ -682,8 +646,7 @@ export default function Dashboard() {
   const [lbReward,    setLbReward]    = useState("");
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [lbLoading,   setLbLoading]   = useState(false);
-  const [lbFrom,      setLbFrom]      = useState("");
-  const [lbTo,        setLbTo]        = useState("");
+  const [lbFilter, setLbFilter] = useState<DateFilterState>(ALL_TIME);
 
   const [streakReward,  setStreakReward]  = useState("");
   const [streaks,       setStreaks]       = useState<StreakEntry[]>([]);
@@ -695,8 +658,7 @@ export default function Dashboard() {
 
   const [pointsEntries,   setPointsEntries]   = useState<PointsEntry[]>([]);
   const [pointsLoading,   setPointsLoading]   = useState(false);
-  const [pointsFrom,      setPointsFrom]      = useState("");
-  const [pointsTo,        setPointsTo]        = useState("");
+  const [pointsFilter, setPointsFilter] = useState<DateFilterState>(ALL_TIME);
   const [pointConfig,     setPointConfig]     = useState<PointConfig>({ reward_1st: null, reward_2nd: null, reward_3rd: null, reward_lurker: null, checkin: null });
   const [pointConfigOpen, setPointConfigOpen] = useState(false);
   const [pendingConfig,   setPendingConfig]   = useState<PointConfig>({ reward_1st: null, reward_2nd: null, reward_3rd: null, reward_lurker: null, checkin: null });
@@ -718,13 +680,11 @@ export default function Dashboard() {
   const [streamRedemptionsLoading, setStreamRedemptionsLoading] = useState(false);
   const [streamOffset,             setStreamOffset]             = useState(0);
   const [streamTotal,              setStreamTotal]              = useState(0);
-  const [streamFrom,               setStreamFrom]                = useState("");
-  const [streamTo,                 setStreamTo]                  = useState("");
+  const [streamFilter, setStreamFilter] = useState<DateFilterState>(ALL_TIME);
 
   const [rewardPopularity,        setRewardPopularity]        = useState<RewardPopularity[]>([]);
   const [rewardPopularityLoading, setRewardPopularityLoading] = useState(false);
-  const [rewardPopularityFrom,    setRewardPopularityFrom]    = useState("");
-  const [rewardPopularityTo,      setRewardPopularityTo]      = useState("");
+  const [rewardPopularityFilter, setRewardPopularityFilter] = useState<DateFilterState>(ALL_TIME);
 
   // ── Initial fetch ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -790,8 +750,8 @@ export default function Dashboard() {
           setScheduleSupported(false);
         }
 
-      } catch (err: any) {
-        setError(err.message || "Something went wrong.");
+      } catch (err) {
+        setError(err instanceof Error && err.message ? err.message : "Something went wrong.");
       } finally {
         setLoading(false);
       }
@@ -802,13 +762,15 @@ export default function Dashboard() {
   // ── Leaderboard fetch ───────────────────────────────────────────────────────
   useEffect(() => {
     if (!lbReward) return;
+    let cancelled = false;
     setLbLoading(true);
     const params = new URLSearchParams({ reward_id: lbReward });
-    if (lbFrom) params.set("from_date", lbFrom);
-    if (lbTo)   params.set("to_date",   lbTo);
+    if (lbFilter.from) params.set("from_date", lbFilter.from);
+    if (lbFilter.to)   params.set("to_date",   lbFilter.to);
     apiFetch(`/api/leaderboard?${params}`)
-      .then((r) => r.json()).then(setLeaderboard).catch(console.error).finally(() => setLbLoading(false));
-  }, [lbReward, lbFrom, lbTo]);
+      .then((r) => r.json()).then((data) => { if (!cancelled) setLeaderboard(data); }).catch(console.error).finally(() => { if (!cancelled) setLbLoading(false); });
+    return () => { cancelled = true; };
+  }, [lbReward, lbFilter.from, lbFilter.to]);
 
   // ── Streaks fetch ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -821,44 +783,51 @@ export default function Dashboard() {
   // ── Points leaderboard fetch ────────────────────────────────────────────────
   useEffect(() => {
     if (loading) return;
+    let cancelled = false;
     setPointsLoading(true);
     const params = new URLSearchParams();
-    if (pointsFrom) params.set("from_date", pointsFrom);
-    if (pointsTo)   params.set("to_date",   pointsTo);
+    if (pointsFilter.from) params.set("from_date", pointsFilter.from);
+    if (pointsFilter.to)   params.set("to_date",   pointsFilter.to);
     apiFetch(`/api/points-leaderboard?${params}`)
-      .then((r) => r.ok ? r.json() : []).then(setPointsEntries).catch(console.error).finally(() => setPointsLoading(false));
+      .then((r) => r.ok ? r.json() : []).then((data) => { if (!cancelled) setPointsEntries(data); }).catch(console.error).finally(() => { if (!cancelled) setPointsLoading(false); });
+    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, pointsFrom, pointsTo, JSON.stringify(pointConfig)]);
+  }, [loading, pointsFilter.from, pointsFilter.to, JSON.stringify(pointConfig)]);
 
   // ── Analytics fetch (lazy — only once the tab is opened, refetches on paging/filtering) ──
   useEffect(() => {
     if (activeTab !== "analytics") return;
+    let cancelled = false;
     setStreamRedemptionsLoading(true);
     const params = new URLSearchParams({ limit: String(STREAM_PAGE_SIZE), offset: String(streamOffset) });
-    if (streamFrom) params.set("from_date", streamFrom);
-    if (streamTo)   params.set("to_date",   streamTo);
+    if (streamFilter.from) params.set("from_date", streamFilter.from);
+    if (streamFilter.to)   params.set("to_date",   streamFilter.to);
     apiFetch(`/api/analytics/redemptions-per-stream?${params}`)
       .then((r) => (r.ok ? r.json() : { streams: [], total: 0 }))
       .then((res) => {
+        if (cancelled) return;
         setStreamRedemptions(res.streams ?? []);
         setStreamTotal(res.total ?? 0);
       })
       .catch(console.error)
-      .finally(() => setStreamRedemptionsLoading(false));
-  }, [activeTab, streamOffset, streamFrom, streamTo]);
+      .finally(() => { if (!cancelled) setStreamRedemptionsLoading(false); });
+    return () => { cancelled = true; };
+  }, [activeTab, streamOffset, streamFilter.from, streamFilter.to]);
 
   useEffect(() => {
     if (activeTab !== "analytics") return;
+    let cancelled = false;
     setRewardPopularityLoading(true);
     const params = new URLSearchParams();
-    if (rewardPopularityFrom) params.set("from_date", rewardPopularityFrom);
-    if (rewardPopularityTo)   params.set("to_date",   rewardPopularityTo);
+    if (rewardPopularityFilter.from) params.set("from_date", rewardPopularityFilter.from);
+    if (rewardPopularityFilter.to)   params.set("to_date",   rewardPopularityFilter.to);
     apiFetch(`/api/analytics/reward-popularity?${params}`)
       .then((r) => (r.ok ? r.json() : []))
-      .then(setRewardPopularity)
+      .then((data) => { if (!cancelled) setRewardPopularity(data); })
       .catch(console.error)
-      .finally(() => setRewardPopularityLoading(false));
-  }, [activeTab, rewardPopularityFrom, rewardPopularityTo]);
+      .finally(() => { if (!cancelled) setRewardPopularityLoading(false); });
+    return () => { cancelled = true; };
+  }, [activeTab, rewardPopularityFilter.from, rewardPopularityFilter.to]);
 
   // ── WebSocket ───────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -940,7 +909,8 @@ export default function Dashboard() {
   function setDayMode(day: string, mode: "all" | "window") {
     setWindowDays((prev) => {
       const next = new Set(prev);
-      mode === "window" ? next.add(day) : next.delete(day);
+      if (mode === "window") next.add(day);
+      else next.delete(day);
       return next;
     });
     if (mode === "all") {
@@ -1171,18 +1141,14 @@ export default function Dashboard() {
             total={streamTotal}
             onOlder={() => setStreamOffset((o) => o + STREAM_PAGE_SIZE)}
             onNewer={() => setStreamOffset((o) => Math.max(0, o - STREAM_PAGE_SIZE))}
-            from={streamFrom}
-            to={streamTo}
-            onFromChange={(v) => { setStreamOffset(0); setStreamFrom(v); }}
-            onToChange={(v) => { setStreamOffset(0); setStreamTo(v); }}
+            filter={streamFilter}
+            onFilterChange={(value) => { setStreamOffset(0); setStreamFilter(value); }}
           />
           <RewardPopularityCard
             data={rewardPopularity}
             loading={rewardPopularityLoading}
-            from={rewardPopularityFrom}
-            to={rewardPopularityTo}
-            onFromChange={setRewardPopularityFrom}
-            onToChange={setRewardPopularityTo}
+            filter={rewardPopularityFilter}
+            onFilterChange={setRewardPopularityFilter}
           />
         </Stack>
       ) : (
@@ -1192,7 +1158,7 @@ export default function Dashboard() {
           title="Leaderboard"
           action={
             <>
-              <DateRangeFilter from={pointsFrom} to={pointsTo} onFromChange={setPointsFrom} onToChange={setPointsTo} />
+              <QuickDateFilter value={pointsFilter} onChange={setPointsFilter} />
               <Button
                 size="small"
                 variant="outlined"
@@ -1271,7 +1237,7 @@ export default function Dashboard() {
             action={<RewardDropdown value={lbReward} options={rewards} onChange={setLbReward} />}
           >
             <Box sx={{ mb: 1.5 }}>
-              <DateRangeFilter from={lbFrom} to={lbTo} onFromChange={setLbFrom} onToChange={setLbTo} />
+              <QuickDateFilter value={lbFilter} onChange={setLbFilter} />
             </Box>
             {lbLoading ? (
               <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>

@@ -150,6 +150,8 @@ function StreamerLookupForm() {
             aria-label="Twitch username"
             role="combobox"
             aria-expanded={showSuggestions}
+            aria-controls={showSuggestions ? "streamer-lookup-suggestions" : undefined}
+            aria-activedescendant={showSuggestions && activeIndex >= 0 ? `streamer-suggestion-${activeIndex}` : undefined}
             aria-autocomplete="list"
             value={streamerLogin}
             onChange={(e) => {
@@ -163,9 +165,9 @@ function StreamerLookupForm() {
             aria-describedby={error ? "streamer-lookup-error" : undefined}
           />
           {showSuggestions && (
-            <ul className="streamer-lookup-suggestions" role="listbox">
+            <ul id="streamer-lookup-suggestions" className="streamer-lookup-suggestions" role="listbox">
               {suggestions.map((login, i) => (
-                <li key={login} role="option" aria-selected={i === activeIndex}>
+                <li key={login} id={`streamer-suggestion-${i}`} role="option" aria-selected={i === activeIndex}>
                   <button
                     type="button"
                     className={i === activeIndex ? "active" : ""}
