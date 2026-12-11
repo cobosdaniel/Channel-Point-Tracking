@@ -1,6 +1,7 @@
 import threading
 import logging
 from track_redemption import run_tracker_for_streamer
+from streak_recovery import record_recovery_event
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ def start_tracker(streamer):
     shutdown_event = threading.Event()
     thread = threading.Thread(
         target=run_tracker_for_streamer,
-        args=(streamer, shutdown_event),
+        args=(streamer, shutdown_event, record_recovery_event),
         daemon=False,
     )
 

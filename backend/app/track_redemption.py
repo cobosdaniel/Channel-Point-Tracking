@@ -17,6 +17,7 @@ from db import (
     settle_streaks_for_session,
     get_streak_schedule,
     get_streak_reward,
+    get_user_token_data,
     update_viewer_streak_on_redemption,
     refresh_access_token,
 )
@@ -35,6 +36,7 @@ def notify_backend(broadcaster_id, event_type, data):
                 "data":           data,
             },
             headers={"Authorization": f"Bearer {_INTERNAL_KEY}"},
+            timeout=10,
         )
     except Exception as e:
         logger.error("Notify failed: %s", e)
@@ -190,7 +192,7 @@ def is_required_day(sched, started_at: datetime, ended_at: datetime) -> bool:
 
 # ── Main tracker ───────────────────────────────────────────────────────────────
 
-def run_tracker_for_streamer(streamer, shutdown_event=None):
+def run_tracker_for_streamer(streamer, shutdown_event=None, record_recovery=None):
     broadcaster_id = streamer["twitch_user_id"]
     access_token   = streamer["access_token"]
     client_id      = streamer["client_id"]
@@ -207,7 +209,8 @@ def run_tracker_for_streamer(streamer, shutdown_event=None):
         if msg_type == "session_welcome":
             ws_session_id = data["payload"]["session"]["id"]
             logger.info("Subscribing for %s", broadcaster_id)
-            subscribe(ws_session_id, broadcaster_id, access_token, client_id)
+            latest_token = get_user_token_data(broadcaster_id)
+            subscribe(ws_session_id, broadcaster_id, latest_token["access_token"] if latest_token else access_token, client_id)
 
         elif msg_type == "notification":
             sub_type = data["metadata"]["subscription_type"]
@@ -215,6 +218,8 @@ def run_tracker_for_streamer(streamer, shutdown_event=None):
 
             # ── Redemption ────────────────────────────────────────────────────
             if sub_type == "channel.channel_points_custom_reward_redemption.add":
+                if record_recovery and record_recovery(broadcaster_id, event):
+                    return
                 event_id     = event["id"]
                 user_id      = event["user_id"]
                 user_name    = event["user_name"]
@@ -264,7 +269,7 @@ def run_tracker_for_streamer(streamer, shutdown_event=None):
 
             # ── Stream online ─────────────────────────────────────────────────
             elif sub_type == "stream.online":
-                started_at = datetime.now(timezone.utc)
+                started_at = datetime.fromisoformat(event.get("started_at", data["metadata"].get("message_timestamp", datetime.now(timezone.utc).isoformat())).replace("Z", "+00:00"))
                 session_meta = classify_session(broadcaster_id, started_at)
 
                 db_session_id = save_stream_session(
@@ -275,6 +280,10 @@ def run_tracker_for_streamer(streamer, shutdown_event=None):
                     session_meta["required_day"],
                 )
 
+                active = get_active_session(broadcaster_id)
+                if not active or active['id'] != db_session_id:
+                    return  # Delayed online retry for a broadcast already closed.
+
                 logger.info(
                     "Stream ONLINE for %s (counts_toward_streak=%s, required_day=%s, day=%s)",
                     broadcaster_id, session_meta["counts_toward_streak"],
@@ -283,7 +292,7 @@ def run_tracker_for_streamer(streamer, shutdown_event=None):
 
                 notify_backend(broadcaster_id, "stream_online", {
                     "session_id": db_session_id,
-                    "started_at": started_at.isoformat() + "Z",
+                    "started_at": _as_utc(active["started_at"]).isoformat(),
                     "scheduled_day": session_meta["scheduled_day"],
                     "counts_toward_streak": session_meta["counts_toward_streak"],
                     "required_day": session_meta["required_day"],
@@ -291,37 +300,14 @@ def run_tracker_for_streamer(streamer, shutdown_event=None):
 
             # ── Stream offline ────────────────────────────────────────────────
             elif sub_type == "stream.offline":
-                ended_at = datetime.now(timezone.utc)
+                ended_at = datetime.fromisoformat(data["metadata"].get("message_timestamp", datetime.now(timezone.utc).isoformat()).replace("Z", "+00:00"))
 
                 # Close the session and get back the closed row
                 closed_session = end_stream_session(broadcaster_id, ended_at)
 
-                if closed_session:
-                    # Recompute required_day now that the full live interval is
-                    # known — this is what makes "only penalised once the stream
-                    # reaches the start time" work.
-                    sched = get_streak_schedule(broadcaster_id)
-                    closed_session["required_day"] = is_required_day(
-                        sched,
-                        closed_session["started_at"],
-                        closed_session["ended_at"],
-                    )
-
-                    logger.info(
-                        "Stream OFFLINE for %s — settling streaks for session %s "
-                        "(counts_toward_streak=%s, required_day=%s, scheduled_day=%s)",
-                        broadcaster_id, closed_session["id"],
-                        closed_session.get("counts_toward_streak"),
-                        closed_session.get("required_day"),
-                        closed_session.get("scheduled_day"),
-                    )
-                    try:
-                        settle_streaks_for_session(closed_session)
-                        logger.info("Streaks settled for session %s", closed_session["id"])
-                    except Exception as e:
-                        logger.error("Streak settlement failed: %s", e)
-                else:
-                    logger.warning("Stream OFFLINE for %s — no open session found", broadcaster_id)
+                if not closed_session:
+                    logger.debug("Ignoring duplicate/stale OFFLINE for %s", broadcaster_id)
+                    return
 
                 notify_backend(broadcaster_id, "stream_offline", {
                     "ended_at": ended_at.isoformat(),

@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS stream_sessions (
     twitch_user_id        VARCHAR(64) NOT NULL,
     started_at            DATETIME    NOT NULL,
     ended_at              DATETIME    DEFAULT NULL,
+    rules_version         INT NOT NULL DEFAULT 1,
+    finalized_at          DATETIME DEFAULT NULL,
     scheduled_day         VARCHAR(8)  DEFAULT NULL,
     counts_toward_streak  TINYINT(1)  NOT NULL DEFAULT 1,
     required_day          TINYINT(1)  NOT NULL DEFAULT 1,
@@ -69,9 +71,36 @@ CREATE TABLE IF NOT EXISTS viewer_streaks (
     longest_streak    INT          NOT NULL DEFAULT 0,
     previous_streak   INT          DEFAULT NULL,
     last_session_id   INT          DEFAULT NULL,
+    lost_at           DATETIME     DEFAULT NULL,
+    lost_session_id   INT          DEFAULT NULL,
+    recovery_used TINYINT(1) NOT NULL DEFAULT 0,
+    free_recovery_closed TINYINT(1) NOT NULL DEFAULT 0,
+    recovery_reserved VARCHAR(64) DEFAULT NULL,
+    free_recovery_pending TINYINT(1) NOT NULL DEFAULT 0,
+    free_recovery_baseline INT NOT NULL DEFAULT 0,
     updated_at        TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_viewer_streaks (twitch_user_id, viewer_twitch_id, reward_title),
     FOREIGN KEY (twitch_user_id) REFERENCES streamers(twitch_user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS streak_recovery_rewards (
+    twitch_user_id VARCHAR(64) PRIMARY KEY,
+    reward_id VARCHAR(64) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS streak_recovery_attempts (
+    event_id VARCHAR(64) PRIMARY KEY,
+    twitch_user_id VARCHAR(64) NOT NULL,
+    viewer_id VARCHAR(64) NOT NULL,
+    reward_id VARCHAR(64) NOT NULL,
+    lost_session_id INT DEFAULT NULL,
+    restore_count INT NOT NULL DEFAULT 0,
+    baseline_streak INT NOT NULL DEFAULT 0,
+    redeemed_at DATETIME NOT NULL,
+    result VARCHAR(16) DEFAULT NULL,
+    completed_at DATETIME DEFAULT NULL,
+    KEY idx_recovery_pending (twitch_user_id, result, redeemed_at),
+    KEY idx_recovery_loss (twitch_user_id, viewer_id, lost_session_id)
 );
 
 CREATE TABLE IF NOT EXISTS streak_schedules (
@@ -85,4 +114,29 @@ CREATE TABLE IF NOT EXISTS streak_schedules (
     reward_lurker  VARCHAR(255) DEFAULT NULL,
     updated_at     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (twitch_user_id) REFERENCES streamers(twitch_user_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS stream_correction_requests (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    twitch_user_id VARCHAR(64) NOT NULL,
+    kind VARCHAR(32) NOT NULL,
+    stream_started_at DATETIME NOT NULL,
+    details TEXT NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'pending',
+    created_at DATETIME NOT NULL,
+    reviewed_at DATETIME DEFAULT NULL,
+    reviewed_by VARCHAR(128) DEFAULT NULL,
+    review_note TEXT,
+    changes JSON,
+    KEY idx_corrections_channel (twitch_user_id, id),
+    KEY idx_corrections_status (status, id)
+);
+
+CREATE TABLE IF NOT EXISTS stream_segments (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id INT NOT NULL,
+    started_at DATETIME NOT NULL,
+    ended_at DATETIME DEFAULT NULL,
+    UNIQUE KEY uq_segment_start (session_id, started_at),
+    FOREIGN KEY (session_id) REFERENCES stream_sessions(id) ON DELETE CASCADE
 );

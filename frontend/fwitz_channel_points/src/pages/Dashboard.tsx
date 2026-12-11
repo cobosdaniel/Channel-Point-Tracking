@@ -1,5 +1,8 @@
 import { useEffect, useState, useRef } from "react";
 import QuickDateFilter from "../components/QuickDateFilter";
+import StreamCorrections from "../components/StreamCorrections";
+import StreakRecovery from "../components/StreakRecovery";
+import StreakRules from "../components/StreakRules";
 import { ALL_TIME } from "../lib/dateFilter";
 import type { DateFilterState } from "../lib/dateFilter";
 import { apiFetch } from "../lib/apiFetch";
@@ -106,7 +109,7 @@ type StreamStatus = {
   live:           boolean;
   session_id?:    number;
   started_at?:    string;
-  is_scheduled?:  boolean;
+  required_day?:  boolean;
   scheduled_day?: string | null;
 };
 
@@ -651,6 +654,9 @@ export default function Dashboard() {
   const [streakReward,  setStreakReward]  = useState("");
   const [streaks,       setStreaks]       = useState<StreakEntry[]>([]);
   const [streakLoading, setStreakLoading] = useState(false);
+  const [streakRevision, setStreakRevision] = useState(0);
+  const [redemptionRevision, setRedemptionRevision] = useState(0);
+  const streakRequestVersion = useRef(0);
 
   const [pendingStreakReward,   setPendingStreakReward]   = useState<string | null>(null);
   const [confirmDialogOpen,     setConfirmDialogOpen]     = useState(false);
@@ -770,15 +776,28 @@ export default function Dashboard() {
     apiFetch(`/api/leaderboard?${params}`)
       .then((r) => r.json()).then((data) => { if (!cancelled) setLeaderboard(data); }).catch(console.error).finally(() => { if (!cancelled) setLbLoading(false); });
     return () => { cancelled = true; };
-  }, [lbReward, lbFilter.from, lbFilter.to]);
+  }, [lbReward, lbFilter.from, lbFilter.to, redemptionRevision]);
 
   // ── Streaks fetch ───────────────────────────────────────────────────────────
   useEffect(() => {
-    if (loading) return;
+    if (loading || !dashboardData.login) return;
+    let cancelled = false;
+    const version = ++streakRequestVersion.current;
     setStreakLoading(true);
-    apiFetch("/api/streaks")
-      .then((r) => r.ok ? r.json() : []).then(setStreaks).catch(console.error).finally(() => setStreakLoading(false));
-  }, [loading]);
+    Promise.all([
+      apiFetch("/api/streaks").then((r) => r.ok ? r.json() : []),
+      apiFetch(`/api/public/${encodeURIComponent(dashboardData.login)}/status`).then((r) => r.ok ? r.json() : null),
+    ])
+      .then(([data, status]) => {
+        if (!cancelled && version === streakRequestVersion.current) {
+          setStreaks(data);
+          if (status) setStreamStatus(status);
+        }
+      })
+      .catch(console.error)
+      .finally(() => { if (!cancelled && version === streakRequestVersion.current) setStreakLoading(false); });
+    return () => { cancelled = true; };
+  }, [loading, streakRevision, dashboardData.login]);
 
   // ── Points leaderboard fetch ────────────────────────────────────────────────
   useEffect(() => {
@@ -792,7 +811,7 @@ export default function Dashboard() {
       .then((r) => r.ok ? r.json() : []).then((data) => { if (!cancelled) setPointsEntries(data); }).catch(console.error).finally(() => { if (!cancelled) setPointsLoading(false); });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, pointsFilter.from, pointsFilter.to, JSON.stringify(pointConfig)]);
+  }, [loading, pointsFilter.from, pointsFilter.to, JSON.stringify(pointConfig), redemptionRevision]);
 
   // ── Analytics fetch (lazy — only once the tab is opened, refetches on paging/filtering) ──
   useEffect(() => {
@@ -839,12 +858,16 @@ export default function Dashboard() {
     wsRef.current = ws;
 
     ws.onopen  = () => { console.log("WS connected"); ws.send("ping"); };
-    ws.onclose = () => { console.log("WS disconnected"); wsRef.current = null; };
+    ws.onclose = () => {
+      console.log("WS disconnected");
+      if (wsRef.current === ws) wsRef.current = null;
+    };
 
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data);
 
       if (msg.type === "redemption") {
+        setRedemptionRevision((revision) => revision + 1);
         const r: Redemption = {
           user_name: msg.user_name, reward_title: msg.reward_title,
           redeemed_at: msg.redeemed_at, status: msg.status,
@@ -856,12 +879,17 @@ export default function Dashboard() {
             : [...prev, { id: msg.reward_id, title: r.reward_title }]
         );
       } else if (msg.type === "stream_online") {
+        streakRequestVersion.current += 1;
+        setStreakRevision((revision) => revision + 1);
         setStreamStatus({
           live: true, session_id: msg.session_id,
-          started_at: msg.started_at, is_scheduled: msg.is_scheduled,
+          started_at: msg.started_at, required_day: msg.required_day,
           scheduled_day: msg.scheduled_day,
         });
       } else if (msg.type === "streak_update") {
+        // Invalidate older fetches before applying this live update.
+        streakRequestVersion.current += 1;
+        setStreakRevision((revision) => revision + 1);
         setStreaks((prev) => {
           const entry: StreakEntry = {
             user_name:      msg.user_name,
@@ -875,14 +903,19 @@ export default function Dashboard() {
             : [...prev, entry];
           return next.sort((a, b) => b.streak - a.streak);
         });
-      } else if (msg.type === "stream_offline") {
-        setStreamStatus({ live: false });
-        apiFetch("/api/streaks")
-          .then((r) => r.json()).then(setStreaks).catch(console.error);
+      } else if (msg.type === "stream_offline" || msg.type === "streaks_changed") {
+        if (msg.type === "stream_offline") setStreamStatus({ live: false });
+        streakRequestVersion.current += 1;
+        setStreakRevision((revision) => revision + 1);
       }
     };
 
-    return () => ws.close();
+    return () => {
+      ws.onmessage = null;
+      ws.onopen = null;
+      if (wsRef.current === ws) wsRef.current = null;
+      ws.close();
+    };
   }, [dashboardData.broadcaster_id]);
 
   // ── Schedule helpers ────────────────────────────────────────────────────────
@@ -1050,7 +1083,7 @@ export default function Dashboard() {
           {streamStatus.live && streamStatus.started_at && (
             <Typography sx={{ mt: 0.5, fontSize: "13px", color: "#a090c0" }}>
               Live since {new Date(streamStatus.started_at).toLocaleTimeString()}
-              {streamStatus.scheduled_day ? ` · ${streamStatus.scheduled_day}` : " · bonus stream"}
+              {streamStatus.required_day === false ? " · bonus stream" : streamStatus.scheduled_day ? ` · ${streamStatus.scheduled_day}` : ""}
             </Typography>
           )}
         </Box>
@@ -1346,6 +1379,9 @@ export default function Dashboard() {
                 })}
               </List>
             )}
+            <StreamCorrections paperSx={dialogPaperSx} />
+            <StreakRecovery paperSx={dialogPaperSx} />
+            <StreakRules />
           </SectionCard>
         </Box>
 
@@ -1460,7 +1496,7 @@ export default function Dashboard() {
                     );
                   })}
                   <Typography sx={{ fontSize: "11px", color: "#6a5c80", pt: 0.25 }}>
-                    Times are in {scheduleTz}. “All day” means viewers just need to show up that day; a window only penalizes no-shows when you’re live during it.
+                    Times are in {scheduleTz}. “All day” makes each qualifying broadcast that day scheduled. A window applies when you are live during it. Viewers check in once per broadcast; missed scheduled broadcasts can break streaks after the 30-minute reconnect window closes. Skipping bonus broadcasts has no penalty.
                   </Typography>
                 </Stack>
               )}

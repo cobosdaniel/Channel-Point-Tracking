@@ -6,8 +6,8 @@ A Twitch channel points redemption tracker and analytics dashboard for streamers
 
 - **Live Redemption Feed** — real-time feed of channel point redemptions via Twitch EventSub WebSocket
 - **Leaderboards** — top 20 viewers ranked by redemption count per reward
-- **Watch Streaks** — tracks consecutive stream attendance per viewer, per reward
-- **Stream Schedule** — configure scheduled streaming days and time windows to control which streams count toward streaks
+- **Watch Streaks** — one check-in per qualifying broadcast, with free or Channel Points recovery for a tracked loss
+- **Stream Schedule** — configure scheduled streaming days and time windows; bonus broadcasts count without penalizing absent viewers
 - **Twitch OAuth** — login with your Twitch account, no passwords
 - **Public Streamer Pages** — every streamer gets a public page at `/:login` (e.g. `/fwitz`) showing their leaderboard, redemption tracker, and watch streaks — no login required to view. Use the "Look up a streamer" search on the home page, or link directly.
 
@@ -26,7 +26,51 @@ A Twitch channel points redemption tracker and analytics dashboard for streamers
 1. Streamer logs in via Twitch OAuth
 2. A tracker thread connects to Twitch EventSub and listens for redemptions, stream online, and stream offline events
 3. Redemptions are saved to the database and pushed to the frontend via WebSocket
-4. When a stream ends, viewer streaks are settled based on who redeemed during the session and whether the stream was a scheduled or bonus stream
+4. Check-ins count once a broadcast reaches ten minutes of actual live time. Scheduled absences are settled after the thirty-minute reconnect window closes.
+
+## Broadcast and streak rules
+
+Reconnects less than thirty minutes apart form one broadcast. A gap of exactly thirty minutes starts a separate broadcast. Only actual live intervals contribute to the ten-minute minimum; reconnect downtime does not count. Check-ins made before qualification are retained and count once that broadcast qualifies. Two separate qualifying broadcasts can both count on the same calendar day.
+
+A qualifying broadcast is scheduled when its live time overlaps the streamer's configured schedule. Missing it can break a viewer's streak only after its reconnect window closes. Bonus broadcasts add one check-in without penalizing viewers who miss them. A canceled schedule slot or a broadcaster who never goes live does not break viewer streaks. For compatibility, a channel with no configured schedule treats every qualifying broadcast as scheduled.
+
+Existing streak totals carry forward when these rules are enabled; historical sessions are not replayed. A legacy broadcast already open during the change keeps its attendance credits without retrospective penalties; the new rules begin with the next fresh broadcast. If a tracker outage or a very late event leaves an already-finalized broadcast incomplete, use the correction request flow below rather than replaying historical streaks automatically.
+
+## Stream corrections
+
+Streamers can open **Watch Streaks → Request a correction** on their dashboard. They can report a missed stream or a streak error and see the review decision in the same dialog.
+
+Reviewers use the backend's configured database access. Run these commands from `backend/app`.
+
+```sh
+python review_stream_corrections.py list
+python review_stream_corrections.py show 42 --viewer example_viewer
+python review_stream_corrections.py approve 42 --reviewer operator-name --note "Restored verified streaks." --changes correction.json
+python review_stream_corrections.py reject 43 --reviewer operator-name --note "Could not verify the stream from the supplied details."
+```
+
+Use a verified `stream` interval for a missing session and a `streaks` list for viewers whose current streaks need correcting. An approval accepts either or both. For each viewer, use the ID, current streak and last session ID from `show`. A viewer with no last session uses `null`.
+
+```json
+{
+  "stream": { "started_at": "2026-12-01T21:00:00Z", "ended_at": "2026-12-01T23:00:00Z" },
+  "streaks": [
+    { "viewer_id": "123", "expected_current": 0, "expected_last_session_id": 87, "corrected_current": 7 }
+  ]
+}
+```
+
+A verified historical session appears in stream analytics. Streaks change only for the viewers included in the approval, since a missed stream has incomplete attendance data. Approvals preserve each viewer's existing longest streak unless the corrected current streak exceeds it. If a viewer's recorded current streak or last session changed during review, the entire approval stays pending for re-verification. The audit record contains the reviewer, decision time, note and applied changes.
+
+## Viewer streak restoration
+
+Open **Watch Streaks → Streak restoration** to create or manage the Twitch Channel Points reward. Reconnect Twitch if the app needs reward management permission. Set a fixed point cost per redemption. The dashboard suggests 1,000 points and the reward starts disabled until enabled.
+
+A viewer can recover for free by checking in at the next qualifying scheduled broadcast within seven days of the original loss. A lost streak of eight becomes nine, including that broadcast's check-in. Missing that next scheduled broadcast closes the free option. Bonus broadcasts do not consume the next scheduled opportunity.
+
+Alternatively, the viewer can redeem the Channel Points reward while the broadcaster is live or offline within seven days of the original loss. This restores eight to eight and does not add another check-in. Already-earned progress is not reduced, and check-ins earned while a points restoration is pending still count. Free and points recovery share one opportunity for the same loss; neither retries nor later missed broadcasts extend its original seven-day clock. Earlier losses without a recorded timestamp are ineligible. Ineligible points requests are canceled through Twitch to refund the points.
+
+Leave the reward in Twitch's request queue and let Fwitz process it. Fwitz listens for redemptions and polls the queue for any missed events. The restoration reward is independent of check-in and placement rewards. Turn off the Twitch reward and let pending requests finish before deleting your Fwitz account.
 
 ## Project Structure
 
@@ -93,8 +137,31 @@ Vite gives `.env.development.local` priority over `.env.development`, and it's g
 ### Notes
 
 - The EventSub tracker runs as a background thread inside the backend process itself — no separate service to start.
-- Testing redemptions/streaks requires actually going live and redeeming channel points on your own Twitch channel; there's no mock EventSub feed. Since your local backend writes to the local database, this never touches production data.
+- Testing the full Twitch redemption flow requires going live and redeeming channel points on your own channel. The automated tests below verify broadcast and recovery rules without contacting Twitch.
 - `BACKEND_INTERNAL_URL` in `user_oauth.env.example` is important: without it, the local tracker thread reports events to the *production* backend instead of your local one.
+
+### Streak rule verification
+
+Run offline backend checks with `python -m unittest discover -s backend/tests -v`. The MySQL integration suite is opt-in: set `STREAK_TEST_MYSQL_PORT`, and optionally `STREAK_TEST_MYSQL_USER` and `STREAK_TEST_MYSQL_PASSWORD`, for your local test database before running the same command. It connects only to `127.0.0.1`, creates a randomly named test database, and removes that database afterward; it does not read `db.env`. Leave the port unset to skip those integration tests. Frontend checks are `npm run build` and `npm run lint` from `frontend/fwitz_channel_points`.
+
+### Check-in and recovery end-to-end checks
+
+With the local Compose MySQL container running, `python backend/tests/api_e2e.py` exercises the real FastAPI routes through ASGI TestClient, EventSub callbacks, database persistence, recovery processing, and WebSocket notifications. Twitch delivery and reward responses are simulated. The harness uses its own disposable schema and reads the local Compose database settings; it does not use production configuration.
+
+For the rendered browser journeys, install Playwright (`python -m pip install playwright` and `python -m playwright install chromium`), then start these in separate terminals:
+
+```powershell
+# Repository root: isolated local backend, with simulated Twitch and clock controls.
+python backend/tests/e2e_server.py
+```
+
+```powershell
+# frontend/fwitz_channel_points: explicitly target the isolated backend.
+$env:VITE_API_URL = "http://127.0.0.1:18000"
+npm run dev -- --host 127.0.0.1 --port 15173 --strictPort
+```
+
+Run `python frontend/tests/e2e_browser.py` from the repository root. This uses real browser HTTP and WebSocket connections to the local servers, checks rendered outcomes, blocks external HTTP traffic, and saves evidence under `output/e2e`. Stop the two local servers afterward; the backend harness removes its disposable schema on graceful shutdown. The existing Compose database and container are retained. These checks do not verify live Twitch OAuth, EventSub delivery, or actual Channel Points charges/refunds.
 
 ## API Endpoints
 

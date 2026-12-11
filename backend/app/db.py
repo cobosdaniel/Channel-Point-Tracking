@@ -48,7 +48,17 @@ def _decrypt_token(value: str | None) -> str | None:
 
 
 def get_connection():
-    return _pool.get_connection()
+    # MySQL Connector's pool fails immediately when all connections are busy.
+    # Dashboard loads and workers legitimately overlap; allow short queries to
+    # release a connection before treating temporary contention as an outage.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            return _pool.get_connection()
+        except mysql.connector.errors.PoolError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.025)
 
 def upsert_streamer(twitch_user_id, login, client_id):
     conn = get_connection()
@@ -113,7 +123,6 @@ def _ensure_token_columns_are_text():
     cursor.close()
     conn.close()
 
-_ensure_token_columns_are_text()
 
 
 def save_tokens(twitch_user_id, access_token, refresh_token, expires_in, scopes):
@@ -174,72 +183,13 @@ def save_redemption(
 # ── Stream Sessions ────────────────────────────────────────────────────────────
 
 def save_stream_session(twitch_user_id, started_at, scheduled_day, counts_toward_streak, required_day):
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        INSERT INTO stream_sessions (
-            twitch_user_id,
-            started_at,
-            scheduled_day,
-            counts_toward_streak,
-            required_day,
-            ended_at
-        )
-        VALUES (%s, %s, %s, %s, %s, NULL)
-    """, (
-        twitch_user_id,
-        started_at,
-        scheduled_day,
-        counts_toward_streak,
-        required_day,
-    ))
-
-    session_id = cursor.lastrowid
-    conn.commit()
-    cursor.close()
-    conn.close()
-    return session_id
+    from broadcast_streaks import start
+    return start(twitch_user_id, started_at, scheduled_day, counts_toward_streak, required_day)
 
 
 def end_stream_session(twitch_user_id, ended_at):
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-
-    cursor.execute("""
-        SELECT id
-        FROM stream_sessions
-        WHERE twitch_user_id = %s AND ended_at IS NULL
-        ORDER BY started_at DESC
-        LIMIT 1
-    """, (twitch_user_id,))
-    row = cursor.fetchone()
-
-    if not row:
-        cursor.close()
-        conn.close()
-        return None
-
-    session_id = row["id"]
-
-    cursor.execute("""
-        UPDATE stream_sessions
-        SET ended_at = %s
-        WHERE id = %s
-    """, (ended_at, session_id))
-    conn.commit()
-
-    cursor.execute("""
-        SELECT id, twitch_user_id, started_at, ended_at,
-               scheduled_day, counts_toward_streak, required_day
-        FROM stream_sessions
-        WHERE id = %s
-    """, (session_id,))
-    closed_session = cursor.fetchone()
-
-    cursor.close()
-    conn.close()
-    return closed_session
+    from broadcast_streaks import end
+    return end(twitch_user_id, ended_at)
 
 
 def get_active_session(twitch_user_id):
@@ -353,144 +303,35 @@ _STREAK_KEY = "__streak__"
 # ── Viewer Streaks ─────────────────────────────────────────────────────────────
 
 def settle_streaks_for_session(session):
-    """
-    Called once when a stream session closes.
+    from broadcast_streaks import process_channel
+    process_channel(session['twitch_user_id'])
 
-    Rules:
-    - If counts_toward_streak is true, viewers who checked in increase their streak.
-    - If required_day is true, viewers with an active streak who missed reset to 0.
-    - If required_day is false, missing the stream does not reset streaks.
-    """
-    session_id = session["id"]
-    twitch_user_id = session["twitch_user_id"]
-    counts_toward_streak = bool(session.get("counts_toward_streak", 1))
-    required_day = bool(session.get("required_day", 1))
 
-    configured_reward = get_streak_reward(twitch_user_id)
-
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    try:
-        conn.start_transaction()
-
-        if not configured_reward:
-            # No reward configured — settle nothing
-            conn.commit()
-            cursor.close()
-            conn.close()
-            return
-
-        # Query redemptions by the configured reward's id (not its title, which
-        # can be renamed on Twitch) but store streaks under the fixed sentinel
-        # so changing the reward never resets viewer streaks.
-        cursor.execute("""
-            SELECT DISTINCT user_id, user_name
-            FROM redemptions
-            WHERE session_id = %s
-              AND twitch_user_id = %s
-              AND reward_id = %s
-        """, (session_id, twitch_user_id, configured_reward))
-        checked_in = {r["user_id"]: r["user_name"] for r in cursor.fetchall()}
-
-        if counts_toward_streak:
-            for viewer_twitch_id, user_name in checked_in.items():
-                cursor.execute("""
-                    INSERT INTO viewer_streaks (
-                        twitch_user_id,
-                        viewer_twitch_id,
-                        user_name,
-                        reward_title,
-                        current_streak,
-                        longest_streak,
-                        last_session_id
-                    )
-                    VALUES (%s, %s, %s, %s, 1, 1, %s)
-                    ON DUPLICATE KEY UPDATE
-                        user_name       = VALUES(user_name),
-                        longest_streak  = IF(last_session_id = VALUES(last_session_id),
-                                             longest_streak,
-                                             GREATEST(longest_streak, current_streak + 1)),
-                        current_streak  = IF(last_session_id = VALUES(last_session_id),
-                                             current_streak,
-                                             current_streak + 1),
-                        last_session_id = VALUES(last_session_id)
-                """, (twitch_user_id, viewer_twitch_id, user_name, _STREAK_KEY, session_id))
-
-        if required_day:
-            checked_in_ids = list(checked_in.keys())
-            if checked_in_ids:
-                placeholders = ",".join(["%s"] * len(checked_in_ids))
-                params = (twitch_user_id, _STREAK_KEY, *checked_in_ids)
-                cursor.execute(f"""
-                    UPDATE viewer_streaks
-                    SET previous_streak = current_streak, current_streak = 0
-                    WHERE twitch_user_id = %s
-                      AND reward_title = %s
-                      AND current_streak > 0
-                      AND viewer_twitch_id NOT IN ({placeholders})
-                """, params)
-            else:
-                cursor.execute("""
-                    UPDATE viewer_streaks
-                    SET previous_streak = current_streak, current_streak = 0
-                    WHERE twitch_user_id = %s
-                      AND reward_title = %s
-                      AND current_streak > 0
-                """, (twitch_user_id, _STREAK_KEY))
-
+def update_viewer_streak_on_redemption(twitch_user_id, viewer_twitch_id, user_name, session_id):
+    from broadcast_streaks import process_channel
+    # An already-live broadcast at upgrade retains its existing attendance
+    # credits; the new qualification rules begin with the next broadcast.
+    with get_connection() as conn, conn.cursor(dictionary=True) as cursor:
+        cursor.execute('SELECT twitch_user_id FROM streamers WHERE twitch_user_id=%s FOR UPDATE', (twitch_user_id,))
+        cursor.fetchone()
+        cursor.execute('SELECT rules_version FROM stream_sessions WHERE id=%s AND twitch_user_id=%s', (session_id,twitch_user_id))
+        session = cursor.fetchone()
+        if session and session['rules_version'] == 1:
+            cursor.execute("""INSERT INTO viewer_streaks
+                (twitch_user_id,viewer_twitch_id,user_name,reward_title,current_streak,longest_streak,last_session_id)
+                VALUES (%s,%s,%s,%s,1,1,%s)
+                ON DUPLICATE KEY UPDATE
+                longest_streak=IF(last_session_id <=> VALUES(last_session_id),longest_streak,GREATEST(longest_streak,current_streak+1)),
+                current_streak=IF(last_session_id <=> VALUES(last_session_id),current_streak,current_streak+1),
+                last_session_id=VALUES(last_session_id),user_name=VALUES(user_name)""",
+                (twitch_user_id,viewer_twitch_id,user_name,_STREAK_KEY,session_id))
         conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        cursor.close()
-        conn.close()
-
-
-def update_viewer_streak_on_redemption(
-    twitch_user_id: str,
-    viewer_twitch_id: str,
-    user_name: str,
-    session_id: int,
-) -> dict | None:
-    """Increment streak at redemption time (real-time path). Returns updated row or None if already counted this session."""
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute("""
-            SELECT last_session_id FROM viewer_streaks
-            WHERE twitch_user_id = %s
-              AND viewer_twitch_id = %s
-              AND reward_title = %s
-        """, (twitch_user_id, viewer_twitch_id, _STREAK_KEY))
-        row = cursor.fetchone()
-        if row and row["last_session_id"] == session_id:
-            return None
-
-        cursor.execute("""
-            INSERT INTO viewer_streaks (
-                twitch_user_id, viewer_twitch_id, user_name,
-                reward_title, current_streak, longest_streak, last_session_id
-            )
-            VALUES (%s, %s, %s, %s, 1, 1, %s)
-            ON DUPLICATE KEY UPDATE
-                user_name       = VALUES(user_name),
-                longest_streak  = GREATEST(longest_streak, current_streak + 1),
-                current_streak  = current_streak + 1,
-                last_session_id = VALUES(last_session_id)
-        """, (twitch_user_id, viewer_twitch_id, user_name, _STREAK_KEY, session_id))
-        conn.commit()
-
-        cursor.execute("""
-            SELECT current_streak, longest_streak FROM viewer_streaks
-            WHERE twitch_user_id = %s
-              AND viewer_twitch_id = %s
-              AND reward_title = %s
-        """, (twitch_user_id, viewer_twitch_id, _STREAK_KEY))
+    process_channel(twitch_user_id)
+    with get_connection() as conn, conn.cursor(dictionary=True) as cursor:
+        cursor.execute("""SELECT current_streak, longest_streak FROM viewer_streaks
+            WHERE twitch_user_id=%s AND viewer_twitch_id=%s AND reward_title=%s
+            AND last_session_id=%s""", (twitch_user_id, viewer_twitch_id, _STREAK_KEY, session_id))
         return cursor.fetchone()
-    finally:
-        cursor.close()
-        conn.close()
 
 
 def get_viewer_streaks(twitch_user_id, limit=20, from_date=None, to_date=None):
@@ -586,7 +427,46 @@ def _ensure_previous_streak_column():
     cursor.close()
     conn.close()
 
-_ensure_previous_streak_column()
+
+
+def _ensure_streak_recovery_tables():
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        for column, definition in (("lost_at", "DATETIME"), ("lost_session_id", "INT")):
+            cursor.execute("""
+                SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'viewer_streaks' AND COLUMN_NAME = %s
+            """, (column,))
+            if cursor.fetchone()[0] == 0:
+                cursor.execute(f"ALTER TABLE viewer_streaks ADD COLUMN {column} {definition} DEFAULT NULL")
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS streak_recovery_rewards (
+                twitch_user_id VARCHAR(64) PRIMARY KEY,
+                reward_id VARCHAR(64) NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS streak_recovery_attempts (
+                event_id VARCHAR(64) PRIMARY KEY,
+                twitch_user_id VARCHAR(64) NOT NULL,
+                viewer_id VARCHAR(64) NOT NULL,
+                reward_id VARCHAR(64) NOT NULL,
+                lost_session_id INT DEFAULT NULL,
+                restore_count INT NOT NULL DEFAULT 0,
+                redeemed_at DATETIME NOT NULL,
+                result VARCHAR(16) DEFAULT NULL,
+                completed_at DATETIME DEFAULT NULL,
+                KEY idx_recovery_pending (twitch_user_id, result, redeemed_at),
+                KEY idx_recovery_loss (twitch_user_id, viewer_id, lost_session_id)
+            )
+        """)
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+
+
 
 
 def _ensure_streak_reward_column():
@@ -607,7 +487,6 @@ def _ensure_streak_reward_column():
     cursor.close()
     conn.close()
 
-_ensure_streak_reward_column()
 
 
 def _ensure_point_reward_columns():
@@ -629,7 +508,6 @@ def _ensure_point_reward_columns():
     cursor.close()
     conn.close()
 
-_ensure_point_reward_columns()
 
 
 def _ensure_schedule_timezone_column():
@@ -650,7 +528,6 @@ def _ensure_schedule_timezone_column():
     cursor.close()
     conn.close()
 
-_ensure_schedule_timezone_column()
 
 
 def _ensure_tracking_columns():
@@ -682,7 +559,6 @@ def _ensure_tracking_columns():
     cursor.close()
     conn.close()
 
-_ensure_tracking_columns()
 
 
 def touch_streamer_activity(twitch_user_id: str):
@@ -952,7 +828,35 @@ def _ensure_sessions_table():
     cursor.close()
     conn.close()
 
-_ensure_sessions_table()
+
+
+def _ensure_stream_correction_requests_table():
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS stream_correction_requests (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                twitch_user_id VARCHAR(64) NOT NULL,
+                kind VARCHAR(32) NOT NULL,
+                stream_started_at DATETIME NOT NULL,
+                details TEXT NOT NULL,
+                status VARCHAR(16) NOT NULL DEFAULT 'pending',
+                created_at DATETIME NOT NULL,
+                reviewed_at DATETIME DEFAULT NULL,
+                reviewed_by VARCHAR(128) DEFAULT NULL,
+                review_note TEXT,
+                changes JSON,
+                KEY idx_corrections_channel (twitch_user_id, id),
+                KEY idx_corrections_status (status, id)
+            )
+        """)
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+
+
 
 
 def save_session(session_token, twitch_user_id):
@@ -999,8 +903,13 @@ def delete_streamer_account(twitch_user_id: str):
     cursor = conn.cursor()
     try:
         conn.start_transaction()
+        cursor.execute("SELECT twitch_user_id FROM streamers WHERE twitch_user_id = %s FOR UPDATE", (twitch_user_id,))
+        cursor.fetchone()
         cursor.execute("DELETE FROM sessions WHERE twitch_user_id = %s", (twitch_user_id,))
         cursor.execute("DELETE FROM tokens WHERE twitch_user_id = %s", (twitch_user_id,))
+        cursor.execute("DELETE FROM stream_correction_requests WHERE twitch_user_id = %s", (twitch_user_id,))
+        cursor.execute("DELETE FROM streak_recovery_attempts WHERE twitch_user_id = %s", (twitch_user_id,))
+        cursor.execute("DELETE FROM streak_recovery_rewards WHERE twitch_user_id = %s", (twitch_user_id,))
         cursor.execute("DELETE FROM redemptions WHERE twitch_user_id = %s", (twitch_user_id,))
         cursor.execute("DELETE FROM viewer_streaks WHERE twitch_user_id = %s", (twitch_user_id,))
         cursor.execute("DELETE FROM stream_sessions WHERE twitch_user_id = %s", (twitch_user_id,))
@@ -1022,6 +931,8 @@ def delete_viewer_data(twitch_user_id: str, viewer_twitch_id: str):
     cursor = conn.cursor()
     try:
         conn.start_transaction()
+        cursor.execute("SELECT twitch_user_id FROM streamers WHERE twitch_user_id = %s FOR UPDATE", (twitch_user_id,))
+        cursor.fetchone()
         cursor.execute(
             "DELETE FROM redemptions WHERE twitch_user_id = %s AND user_id = %s",
             (twitch_user_id, viewer_twitch_id),
@@ -1030,6 +941,16 @@ def delete_viewer_data(twitch_user_id: str, viewer_twitch_id: str):
             "DELETE FROM viewer_streaks WHERE twitch_user_id = %s AND viewer_twitch_id = %s",
             (twitch_user_id, viewer_twitch_id),
         )
+        cursor.execute("""
+            DELETE FROM streak_recovery_attempts
+            WHERE twitch_user_id = %s AND viewer_id = %s AND result IS NOT NULL
+        """, (twitch_user_id, viewer_twitch_id))
+        # Keep only what Twitch needs to refund requests already in its queue.
+        cursor.execute("""
+            UPDATE streak_recovery_attempts
+            SET viewer_id = '', restore_count = 0, lost_session_id = NULL
+            WHERE twitch_user_id = %s AND viewer_id = %s AND result IS NULL
+        """, (twitch_user_id, viewer_twitch_id))
         conn.commit()
     except Exception:
         conn.rollback()
@@ -1131,3 +1052,74 @@ def refresh_access_token(twitch_user_id: str) -> str | None:
     cursor.close()
     conn.close()
     return new_access
+
+
+def _ensure_broadcast_rules():
+    with get_connection() as conn, conn.cursor() as cursor:
+        columns = {
+            'streak_recovery_attempts': [('baseline_streak', 'INT NOT NULL DEFAULT 0')],
+            'stream_sessions': [('rules_version', 'INT NOT NULL DEFAULT 1'), ('finalized_at', 'DATETIME DEFAULT NULL')],
+            'viewer_streaks': [('recovery_used', 'TINYINT(1) NOT NULL DEFAULT 0'),
+                ('free_recovery_closed', 'TINYINT(1) NOT NULL DEFAULT 0'),
+                ('recovery_reserved', 'VARCHAR(64) DEFAULT NULL'), ('free_recovery_pending', 'TINYINT(1) NOT NULL DEFAULT 0'), ('free_recovery_baseline', 'INT NOT NULL DEFAULT 0')],
+        }
+        for table, definitions in columns.items():
+            for name, definition in definitions:
+                cursor.execute("""SELECT 1 FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s AND COLUMN_NAME=%s""", (table, name))
+                if cursor.fetchone() is None:
+                    cursor.execute(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
+        cursor.execute("""CREATE TABLE IF NOT EXISTS stream_segments (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            session_id INT NOT NULL,
+            started_at DATETIME NOT NULL,
+            ended_at DATETIME DEFAULT NULL,
+            UNIQUE KEY uq_segment_start (session_id, started_at),
+            FOREIGN KEY (session_id) REFERENCES stream_sessions(id) ON DELETE CASCADE
+        )""")
+        # Existing completed/queued point recoveries already own their loss.
+        cursor.execute("""UPDATE viewer_streaks v JOIN streak_recovery_attempts a
+            ON a.twitch_user_id=v.twitch_user_id AND a.viewer_id=v.viewer_twitch_id
+            AND a.lost_session_id=v.lost_session_id AND a.restore_count>0
+            SET v.recovery_used=IF(a.result='FULFILLED',1,v.recovery_used),
+                v.recovery_reserved=IF(a.result IS NULL,a.event_id,v.recovery_reserved)
+            WHERE a.result IS NULL OR a.result='FULFILLED'""")
+        conn.commit()
+
+
+def _initialize_schema():
+    """Serialize startup DDL across API/tracker processes using this database.
+
+    MySQL DDL commits implicitly, so a transaction cannot protect a
+    check-then-ALTER migration. Advisory locks survive those commits and are
+    held on a dedicated connection until every initializer finishes.
+    """
+    initializers = (
+        _ensure_token_columns_are_text,
+        _ensure_previous_streak_column,
+        _ensure_streak_recovery_tables,
+        _ensure_streak_reward_column,
+        _ensure_point_reward_columns,
+        _ensure_schedule_timezone_column,
+        _ensure_tracking_columns,
+        _ensure_sessions_table,
+        _ensure_stream_correction_requests_table,
+        _ensure_broadcast_rules,
+    )
+    with get_connection() as conn, conn.cursor() as cursor:
+        # Keep the name below MySQL's 64-character limit even for long DB names.
+        cursor.execute("SELECT CONCAT('fwitz-schema-', LEFT(SHA2(DATABASE(), 256), 40))")
+        lock_name = cursor.fetchone()[0]
+        cursor.execute("SELECT GET_LOCK(%s, 120)", (lock_name,))
+        acquired = cursor.fetchone()
+        if not acquired or acquired[0] != 1:
+            raise RuntimeError("Timed out waiting for the database schema initialization lock")
+        try:
+            for initialize in initializers:
+                initialize()
+        finally:
+            cursor.execute("SELECT RELEASE_LOCK(%s)", (lock_name,))
+            cursor.fetchone()
+
+
+_initialize_schema()

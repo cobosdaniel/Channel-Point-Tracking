@@ -1,11 +1,13 @@
 from dotenv import load_dotenv
 load_dotenv("user_oauth.env")
 
-from fastapi import FastAPI, Request, HTTPException, Depends
+from fastapi import FastAPI, Request, HTTPException, Depends, status
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import WebSocket, WebSocketDisconnect, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from requests import RequestException
+from starlette.concurrency import run_in_threadpool
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -39,6 +41,12 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 import httpx
 from tracker_manager import start_tracker, stop_all_trackers, stop_tracker
+from track_redemption import notify_backend
+from stream_corrections import CorrectionConflict, CorrectionReport, list_reports, submit_report
+from streak_recovery import (
+    MANAGE_SCOPE, TwitchRecoveryError, configure_recovery_reward, disable_recovery_reward,
+    get_recovery_reward_id, recovery_settings, run_recovery_worker,
+)
 from typing import Optional
 
 for _var in ("TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET", "TWITCH_REDIRECT_URI",
@@ -385,6 +393,10 @@ async def public_status(request: Request, login: str):
     return {
         "live":       True,
         "started_at": session["started_at"].isoformat() + "Z" if session["started_at"] else None,
+        "session_id": session["id"],
+        "required_day": bool(session["required_day"]),
+        "scheduled_day": session["scheduled_day"],
+        "counts_toward_streak": bool(session["counts_toward_streak"]),
     }
 
 
@@ -444,7 +456,8 @@ async def fetch_custom_rewards(user_id: str) -> list[dict]:
 @app.get("/api/rewards")
 @limiter.limit("60/minute")
 async def get_rewards(request: Request, user_id: str = Depends(get_current_user)):
-    return await fetch_custom_rewards(user_id)
+    recovery_reward = get_recovery_reward_id(user_id)
+    return [reward for reward in await fetch_custom_rewards(user_id) if reward["id"] != recovery_reward]
 
 
 # ── Streak Schedule ────────────────────────────────────────────────────────────
@@ -479,8 +492,59 @@ async def set_point_config_endpoint(
     payload: PointConfigPayload,
     user_id: str = Depends(get_current_user),
 ):
+    recovery_reward = get_recovery_reward_id(user_id)
+    if recovery_reward and recovery_reward in payload.model_dump().values():
+        raise HTTPException(status_code=422, detail="The recovery reward is reserved for streak restoration.")
     save_point_config(user_id, payload.reward_1st, payload.reward_2nd, payload.reward_3rd, payload.reward_lurker)
     return {"ok": True}
+
+
+@app.get("/api/stream-corrections")
+@limiter.limit("60/minute")
+def get_stream_corrections(request: Request, user_id: str = Depends(get_current_user)):
+    return list_reports(user_id)
+
+
+@app.post("/api/stream-corrections", status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")
+def request_stream_correction(
+    request: Request, report: CorrectionReport, user_id: str = Depends(get_current_user),
+):
+    try:
+        request_id = submit_report(user_id, report)
+    except CorrectionConflict as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"id": request_id, "status": "pending"}
+
+
+class RecoveryRewardPayload(BaseModel):
+    cost: int = Field(strict=True, ge=1, le=2147483647)
+    enabled: bool
+
+
+def recovery_http_error(exc):
+    if isinstance(exc, TwitchRecoveryError):
+        code = exc.status_code if exc.status_code < 500 else 502
+        return HTTPException(status_code=code, detail=str(exc))
+    return HTTPException(status_code=502, detail="Twitch could not be reached. Try again.")
+
+
+@app.get("/api/streak-recovery")
+@limiter.limit("30/minute")
+def get_recovery_reward(request: Request, user_id: str = Depends(get_current_user)):
+    try:
+        return recovery_settings(user_id)
+    except (TwitchRecoveryError, RequestException) as exc:
+        raise recovery_http_error(exc) from exc
+
+
+@app.put("/api/streak-recovery")
+@limiter.limit("10/minute")
+def put_recovery_reward(request: Request, payload: RecoveryRewardPayload, user_id: str = Depends(get_current_user)):
+    try:
+        return configure_recovery_reward(user_id, payload.cost, payload.enabled)
+    except (TwitchRecoveryError, RequestException) as exc:
+        raise recovery_http_error(exc) from exc
 
 
 @app.get("/api/points-leaderboard")
@@ -523,6 +587,8 @@ async def set_streak_reward_endpoint(
     payload: StreakRewardPayload,
     user_id: str = Depends(get_current_user),
 ):
+    if payload.reward_id == get_recovery_reward_id(user_id):
+        raise HTTPException(status_code=422, detail="The recovery reward is reserved for streak restoration.")
     save_streak_reward(user_id, payload.reward_id)
     return {"ok": True, "reward_id": payload.reward_id}
 
@@ -580,7 +646,7 @@ def root():
 @app.get("/auth/twitch/login")
 @limiter.limit("20/minute")
 def twitch_login(request: Request):
-    return RedirectResponse(build_auth_url(["channel:read:redemptions"]))
+    return RedirectResponse(build_auth_url(["channel:read:redemptions", MANAGE_SCOPE]))
 
 @app.get("/auth/twitch/login-url")
 @limiter.limit("20/minute")
@@ -588,7 +654,7 @@ def twitch_login_url(request: Request):
     # Returns the Twitch OAuth URL as JSON instead of redirecting.
     # The frontend navigates directly to Twitch, bypassing Safari's
     # bounce-tracking mitigation which blocks cross-site redirect chains.
-    return JSONResponse({"auth_url": build_auth_url(["channel:read:redemptions"])})
+    return JSONResponse({"auth_url": build_auth_url(["channel:read:redemptions", MANAGE_SCOPE])})
 
 @app.post("/auth/logout")
 @limiter.limit("20/minute")
@@ -624,6 +690,10 @@ async def delete_account(request: Request, user_id: str = Depends(get_current_us
     token_data = get_user_tokens(user_id)
 
     stop_tracker(user_id)
+    try:
+        await run_in_threadpool(disable_recovery_reward, user_id)
+    except (TwitchRecoveryError, RequestException) as exc:
+        logger.warning("Twitch recovery reward could not be disabled for %s: %s", user_id, exc)
 
     if token_data and token_data.get("access_token"):
         try:
@@ -767,6 +837,7 @@ INACTIVITY_DAYS = 90
 INACTIVITY_CHECK_INTERVAL = 24 * 3600
 
 _inactivity_stop = threading.Event()
+_recovery_stop = threading.Event()
 
 
 def _start_tracker_for(user_id: str, user_data: dict):
@@ -863,9 +934,12 @@ def startup_event():
             _start_tracker_for(uid, data)
 
     threading.Thread(target=_inactivity_loop, daemon=True).start()
+    _recovery_stop.clear()
+    threading.Thread(target=run_recovery_worker, args=(_recovery_stop, notify_backend), daemon=True).start()
 
 
 @app.on_event("shutdown")
 def shutdown_event():
     _inactivity_stop.set()
+    _recovery_stop.set()
     stop_all_trackers(timeout=10)

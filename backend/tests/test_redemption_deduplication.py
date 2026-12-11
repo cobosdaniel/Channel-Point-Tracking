@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, MagicMock, patch
 
 from cryptography.fernet import Fernet
 
@@ -33,8 +33,14 @@ class RedemptionTests(unittest.TestCase):
                    DB_PASSWORD="test", DB_NAME="test",
                    TOKEN_ENCRYPTION_KEY=Fernet.generate_key().decode(),
                    INTERNAL_API_KEY="test")
-        pool = Mock()
-        pool.get_connection.return_value.cursor.return_value.fetchone.return_value = ("text",)
+        pool = MagicMock()
+        connection = pool.get_connection.return_value
+        connection.__enter__.return_value = connection
+        cursor = connection.cursor.return_value
+        cursor.__enter__.return_value = cursor
+        def schema_query(query, params=None):
+            cursor.fetchone.return_value = (1,) if 'GET_LOCK' in query else ("text",)
+        cursor.execute.side_effect = schema_query
         with patch.dict(os.environ, env), patch("dotenv.load_dotenv"), patch(
             "mysql.connector.pooling.MySQLConnectionPool", return_value=pool
         ):
@@ -131,6 +137,56 @@ class RedemptionTests(unittest.TestCase):
                 reward.assert_not_called()
                 streak.assert_not_called()
                 operation.side_effect = None
+
+    def test_schema_lock_released_if_initializer_fails(self):
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        cursor = connection.cursor.return_value
+        cursor.__enter__.return_value = cursor
+        cursor.fetchone.side_effect = [('schema-lock',), (1,), (1,)]
+        with patch.object(self.db, 'get_connection', return_value=connection), patch.object(
+            self.db, '_ensure_token_columns_are_text', side_effect=RuntimeError('DDL failed')
+        ):
+            with self.assertRaisesRegex(RuntimeError, 'DDL failed'):
+                self.db._initialize_schema()
+        cursor.execute.assert_called_with('SELECT RELEASE_LOCK(%s)', ('schema-lock',))
+
+    def test_schema_lock_timeout_does_not_run_initializers(self):
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        cursor = connection.cursor.return_value
+        cursor.__enter__.return_value = cursor
+        cursor.fetchone.side_effect = [('schema-lock',), (0,)]
+        with patch.object(self.db, 'get_connection', return_value=connection), patch.object(
+            self.db, '_ensure_token_columns_are_text'
+        ) as initialize:
+            with self.assertRaisesRegex(RuntimeError, 'schema initialization lock'):
+                self.db._initialize_schema()
+        initialize.assert_not_called()
+
+    def test_pool_contention_waits_for_a_released_connection(self):
+        from mysql.connector.errors import PoolError
+        # Call the real function despite this class's normal persistence mock.
+        self.connection_patch.stop()
+        with patch.object(self.db._pool,'get_connection',side_effect=[PoolError('busy'),self.conn]), patch.object(self.db.time,'sleep') as sleep:
+            self.assertIs(self.db.get_connection(),self.conn)
+            sleep.assert_called_once_with(0.025)
+        self.connection_patch.start()
+
+    def test_pool_contention_timeout_and_non_pool_errors_propagate(self):
+        from mysql.connector.errors import PoolError, OperationalError
+        self.connection_patch.stop()
+        try:
+            with patch.object(self.db._pool,'get_connection',side_effect=PoolError('busy')), patch.object(self.db.time,'monotonic',side_effect=[0,6]), patch.object(self.db.time,'sleep') as sleep:
+                with self.assertRaises(PoolError):
+                    self.db.get_connection()
+                sleep.assert_not_called()
+            with patch.object(self.db._pool,'get_connection',side_effect=OperationalError('offline')), patch.object(self.db.time,'sleep') as sleep:
+                with self.assertRaises(OperationalError):
+                    self.db.get_connection()
+                sleep.assert_not_called()
+        finally:
+            self.connection_patch.start()
 
 
 if __name__ == "__main__":

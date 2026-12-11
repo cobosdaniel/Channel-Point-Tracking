@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import QuickDateFilter from "../components/QuickDateFilter";
+import StreakRules from "../components/StreakRules";
 import { ALL_TIME } from "../lib/dateFilter";
 import type { DateFilterState } from "../lib/dateFilter";
 import { useParams } from "react-router-dom";
@@ -400,6 +401,7 @@ export default function PublicView() {
         </SectionCard>
 
         <SectionCard title="Watch Streaks">
+          <StreakRules />
           {streaksLoading ? (
             <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
               <CircularProgress size={24} sx={{ color: "#8b7bff" }} />

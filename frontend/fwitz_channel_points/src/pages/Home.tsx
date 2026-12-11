@@ -31,7 +31,7 @@ const FEATURES = [
   {
     icon: "🔥",
     title: "Watch Streaks",
-    text: "Check in every stream to build your streak — and defend your spot.",
+    text: "Check in during qualifying broadcasts to build your streak. Bonus streams count too.",
   },
   {
     icon: "🏆",
