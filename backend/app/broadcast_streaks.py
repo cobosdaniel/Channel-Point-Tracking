@@ -33,7 +33,16 @@ def start(channel, at, day, counts, required):
         _process_channel(cur, channel, at)
         cur.execute('SELECT * FROM stream_sessions WHERE twitch_user_id = %s ORDER BY started_at DESC, id DESC LIMIT 1 FOR UPDATE', (channel,))
         row = cur.fetchone()
+        if row and row['accounting_uncertain']:
+            row = None
         if row and row['ended_at'] is None:
+            cur.execute('SELECT started_at FROM stream_segments WHERE session_id=%s AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1', (row['id'],))
+            segment = cur.fetchone()
+            if at > (segment['started_at'] if segment else row['started_at']):
+                from live_status import defer_online
+                defer_online(channel, at, day, counts, required)
+                conn.commit()
+                return None
             conn.commit()
             return row['id']
         if row and at <= row['started_at']:
@@ -54,28 +63,40 @@ def start(channel, at, day, counts, required):
 
 def end(channel, at):
     at = utc(at)
+    from live_status import pending_online
+    split = None
     with _connection() as conn, conn.cursor(dictionary=True) as cur:
         if not _lock(cur, channel):
             return None
-        cur.execute('SELECT * FROM stream_sessions WHERE twitch_user_id = %s AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1 FOR UPDATE', (channel,))
+        cur.execute('SELECT * FROM stream_sessions WHERE twitch_user_id = %s AND ended_at IS NULL AND accounting_uncertain=0 ORDER BY started_at DESC LIMIT 1 FOR UPDATE', (channel,))
         row = cur.fetchone()
         if not row:
             return None
-        # An offline retry can arrive after a zero-gap reconnect. Its timestamp
-        # belongs to the closed segment, not the new open segment.
-        cur.execute('SELECT id FROM stream_segments WHERE session_id=%s AND ended_at=%s LIMIT 1', (row['id'], at))
-        if cur.fetchone():
-            return None
-        cur.execute('SELECT started_at FROM stream_segments WHERE session_id = %s AND ended_at IS NULL', (row['id'],))
-        segment = cur.fetchone()
-        if at < (segment['started_at'] if segment else row['started_at']):
-            return None  # stale offline notification must not close a newer segment
-        cur.execute('UPDATE stream_segments SET ended_at = %s WHERE session_id = %s AND ended_at IS NULL', (at, row['id']))
-        cur.execute('UPDATE stream_sessions SET ended_at = %s WHERE id = %s', (at, row['id']))
-        row['ended_at'] = at
-        _process_channel(cur, channel, at)
-        conn.commit()
-        return row
+        pending = pending_online(channel)
+        if pending and at >= pending[0]:
+            # This offline belongs to the newer known online event. The old
+            # stream's missing end cannot be filled with this timestamp.
+            cur.execute('UPDATE stream_sessions SET accounting_uncertain=1 WHERE id=%s', (row['id'],))
+            split = pending_online(channel, consume=True)
+            conn.commit()
+        else:
+            cur.execute('SELECT id FROM stream_segments WHERE session_id=%s AND ended_at=%s LIMIT 1', (row['id'], at))
+            if cur.fetchone():
+                return None
+            cur.execute('SELECT started_at FROM stream_segments WHERE session_id = %s AND ended_at IS NULL', (row['id'],))
+            segment = cur.fetchone()
+            if at < (segment['started_at'] if segment else row['started_at']):
+                return None
+            cur.execute('UPDATE stream_segments SET ended_at = %s WHERE session_id = %s AND ended_at IS NULL', (at, row['id']))
+            cur.execute('UPDATE stream_sessions SET ended_at = %s WHERE id = %s', (at, row['id']))
+            row['ended_at'] = at
+            _process_channel(cur, channel, at)
+            conn.commit()
+            return row
+    # Release the channel lock before replaying a separately verified interval.
+    if split:
+        start(channel, *split)
+        return end(channel, at)
 
 
 def _schedule(cur, channel):
@@ -119,12 +140,15 @@ def _credit(cur, channel, session, attendance, required):
 
 def _process_channel(cur, channel, now):
     schedule, reward = _schedule(cur, channel)
-    cur.execute('SELECT * FROM stream_sessions WHERE twitch_user_id = %s AND rules_version = 2 AND finalized_at IS NULL ORDER BY started_at, id FOR UPDATE', (channel,))
+    cur.execute('SELECT * FROM stream_sessions WHERE twitch_user_id = %s AND rules_version = 2 AND finalized_at IS NULL AND accounting_uncertain=0 ORDER BY started_at, id FOR UPDATE', (channel,))
     sessions = cur.fetchall()
     for session in sessions:
         sid = session['id']
         cur.execute('SELECT started_at, ended_at FROM stream_segments WHERE session_id = %s ORDER BY started_at', (sid,))
         segments = cur.fetchall()
+        from live_status import accounting_allowed
+        if not accounting_allowed(channel, segments, now):
+            continue
         qualified = live_time(segments, now) >= MIN_LIVE_TIME
         required = scheduled(segments, schedule, now)
         final = bool(session['ended_at'] and now >= session['ended_at'] + RECONNECT_WINDOW)
@@ -170,7 +194,7 @@ def process_channel(channel, now=None):
 
 def cycle(notify=None):
     with _connection() as conn, conn.cursor(dictionary=True) as cur:
-        cur.execute('SELECT DISTINCT twitch_user_id FROM stream_sessions WHERE rules_version=2 AND finalized_at IS NULL')
+        cur.execute('SELECT DISTINCT twitch_user_id FROM stream_sessions WHERE rules_version=2 AND finalized_at IS NULL AND accounting_uncertain=0')
         channels = cur.fetchall()
     for row in channels:
         try:

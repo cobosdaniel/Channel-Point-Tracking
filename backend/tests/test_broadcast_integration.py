@@ -29,7 +29,7 @@ class BroadcastIntegrationTests(unittest.TestCase):
         # Exercise the real upgrade path, not only fresh CREATE definitions.
         schema = schema[:schema.index('CREATE TABLE IF NOT EXISTS stream_segments')]
         schema = '\n'.join(line for line in schema.splitlines() if not any(
-            field in line for field in ('rules_version', 'finalized_at', 'recovery_used',
+            field in line for field in ('accounting_uncertain', 'rules_version', 'finalized_at', 'recovery_used',
             'free_recovery_closed', 'recovery_reserved', 'free_recovery_pending', 'free_recovery_baseline', 'baseline_streak')))
         for statement in schema.split(';'):
             if statement.strip():
@@ -50,11 +50,14 @@ class BroadcastIntegrationTests(unittest.TestCase):
                 super().__init__(**kwargs)
         with patch.dict(os.environ, env), patch('dotenv.load_dotenv'), patch('mysql.connector.pooling.MySQLConnectionPool', pool):
             cls.db = importlib.import_module('db')
+        cls.status_patch = patch('live_status.accounting_allowed', return_value=True)
+        cls.status_patch.start()
         cls.logic = importlib.import_module('broadcast_streaks')
         cls.recovery = importlib.import_module('streak_recovery')
 
     @classmethod
     def tearDownClass(cls):
+        cls.status_patch.stop()
         c = cls.admin.cursor()
         c.execute('DROP DATABASE ' + cls.database)
         c.close()

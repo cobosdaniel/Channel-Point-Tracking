@@ -387,17 +387,9 @@ async def public_streaks(
 @limiter.limit("60/minute")
 async def public_status(request: Request, login: str):
     user_id = resolve_streamer(login)
-    session = get_active_session(user_id)
-    if not session:
-        return {"live": False}
-    return {
-        "live":       True,
-        "started_at": session["started_at"].isoformat() + "Z" if session["started_at"] else None,
-        "session_id": session["id"],
-        "required_day": bool(session["required_day"]),
-        "scheduled_day": session["scheduled_day"],
-        "counts_toward_streak": bool(session["counts_toward_streak"]),
-    }
+    from live_status import get_status
+    return await run_in_threadpool(get_status, user_id)
+
 
 
 # ── Rewards ─────────────────────────────────────────────────
@@ -913,6 +905,9 @@ def verify_internal_key(request: Request):
 async def push_event(payload: dict, _: None = Depends(verify_internal_key)):
     broadcaster_id = str(payload["broadcaster_id"])
     event_type     = payload["event_type"]
+    if event_type in ('stream_online', 'stream_offline'):
+        from live_status import invalidate
+        invalidate(broadcaster_id)
     data           = payload["data"]
     await manager.send_to_user(broadcaster_id, {"type": event_type, **data})
     return {"ok": True}
@@ -928,6 +923,7 @@ def startup_event():
         logger.exception("Startup inactivity check failed")
 
     user_tokens.update(load_all_user_tokens())
+    # The recovery worker reconciles current Twitch status before accounting.
 
     for uid, data in user_tokens.items():
         if data.pop("tracking_enabled", True):

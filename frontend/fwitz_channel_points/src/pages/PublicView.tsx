@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import QuickDateFilter from "../components/QuickDateFilter";
 import StreakRules from "../components/StreakRules";
+import { useStreamStatus } from "../lib/useStreamStatus";
 import { ALL_TIME } from "../lib/dateFilter";
 import type { DateFilterState } from "../lib/dateFilter";
 import { useParams } from "react-router-dom";
@@ -48,11 +49,6 @@ type StreakEntry = {
 type TrackerEntry = {
   user_name: string;
   count:     number;
-};
-
-type StreamStatus = {
-  live:        boolean;
-  started_at?: string;
 };
 
 const cardSx = {
@@ -144,8 +140,8 @@ function RewardDropdown({
 export default function PublicView() {
   const { login } = useParams<{ login: string }>();
 
-  const [loading, setLoading] = useState(true);
-  const [error,   setError]   = useState("");
+  const { status, loading, notFound } = useStreamStatus(login);
+  const error = notFound ? `No tracker found for "${login}".` : "";
 
   const [pointsEntries, setPointsEntries] = useState<PointsEntry[]>([]);
   const [pointsLoading, setPointsLoading] = useState(false);
@@ -159,30 +155,6 @@ export default function PublicView() {
 
   const [streaks,        setStreaks]        = useState<StreakEntry[]>([]);
   const [streaksLoading, setStreaksLoading] = useState(false);
-
-  const [status, setStatus] = useState<StreamStatus>({ live: false });
-
-  // ── Existence check + live status ───────────────────────────────────────────
-  useEffect(() => {
-    if (!login) return;
-
-    async function loadStatus() {
-      setLoading(true);
-      setError("");
-      try {
-        const res = await fetch(`${API_BASE}/api/public/${login}/status`);
-        if (res.status === 404) {
-          throw new Error(`No tracker found for "${login}".`);
-        }
-        setStatus(res.ok ? await res.json() : { live: false });
-      } catch (err) {
-        setError(err instanceof Error && err.message ? err.message : "Something went wrong.");
-      } finally {
-        setLoading(false);
-      }
-    }
-    loadStatus();
-  }, [login]);
 
   // ── Leaderboard fetch ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -271,6 +243,10 @@ export default function PublicView() {
         <Typography variant="h4" sx={{ fontWeight: 700, color: "#f4ecff", fontSize: { xs: "22px", sm: "28px" } }}>
           {login}
         </Typography>
+        {status.live !== true && (
+          <Chip label={status.live === false ? "OFFLINE" : "Status unavailable"}
+            size="small" role="status" sx={{ color: "#b7a8d0", border: "1px solid rgba(255,255,255,0.2)" }} />
+        )}
         {status.live && (
           <Chip
             label="LIVE"

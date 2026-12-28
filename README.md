@@ -28,6 +28,14 @@ A Twitch channel points redemption tracker and analytics dashboard for streamers
 3. Redemptions are saved to the database and pushed to the frontend via WebSocket
 4. Check-ins count once a broadcast reaches ten minutes of actual live time. Scheduled absences are settled after the thirty-minute reconnect window closes.
 
+## Live status
+
+The dashboard and public page verify current status with Twitch rather than treating an open historical broadcast row as proof that the channel is live. Status refreshes on page load, every thirty seconds, and when the page regains focus. The backend shares a per-channel request within each process and caches successful observations for thirty seconds; failed checks are cached for five seconds. Missing authorization, Twitch errors and browser request timeouts display **Status unavailable**, not a stale LIVE badge or a false offline claim. Leaderboards remain visible.
+
+The background worker checks current status before extending open live-time intervals. An offline or mismatched observation immediately changes display status but gives delayed EventSub events ninety seconds to supply the exact boundary. Normal reconnects still use their actual segment timestamps. When a contradictory observation persists beyond that grace period, the old accounting row is retained as uncertain and excluded from new accounting; no end time, missed-stream penalty or historical live time is invented. Existing streak totals remain intact. Tracker gaps with unknowable boundaries use the correction workflow below. A transient unknown response alone does not quarantine history, and pending check-ins can resume when matching live evidence returns.
+
+The isolated live-status browser checks are in `frontend/tests/e2e_live_status.py`; run them against the local test servers described below. They simulate Twitch status changes and failures and do not contact production.
+
 ## Broadcast and streak rules
 
 Reconnects less than thirty minutes apart form one broadcast. A gap of exactly thirty minutes starts a separate broadcast. Only actual live intervals contribute to the ten-minute minimum; reconnect downtime does not count. Check-ins made before qualification are retained and count once that broadcast qualifies. Two separate qualifying broadcasts can both count on the same calendar day.

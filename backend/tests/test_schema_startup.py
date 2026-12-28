@@ -35,7 +35,7 @@ class ConcurrentSchemaStartupTests(unittest.TestCase):
                     if statement.strip():
                         cursor.execute(statement)
                 for table, columns in {
-                    'stream_sessions': ('rules_version', 'finalized_at'),
+                    'stream_sessions': ('accounting_uncertain', 'rules_version', 'finalized_at'),
                     'viewer_streaks': ('lost_at', 'lost_session_id', 'recovery_used',
                         'free_recovery_closed', 'recovery_reserved', 'free_recovery_pending',
                         'free_recovery_baseline'),
