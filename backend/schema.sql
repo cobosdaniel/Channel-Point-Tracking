@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS stream_sessions (
     twitch_user_id        VARCHAR(64) NOT NULL,
     started_at            DATETIME    NOT NULL,
     ended_at              DATETIME    DEFAULT NULL,
+    accounting_uncertain TINYINT(1) NOT NULL DEFAULT 0,
     rules_version         INT NOT NULL DEFAULT 1,
     finalized_at          DATETIME DEFAULT NULL,
     scheduled_day         VARCHAR(8)  DEFAULT NULL,

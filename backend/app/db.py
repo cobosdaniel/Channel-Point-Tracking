@@ -198,7 +198,7 @@ def get_active_session(twitch_user_id):
     cursor = conn.cursor(dictionary=True)
     cursor.execute("""
         SELECT * FROM stream_sessions
-        WHERE twitch_user_id = %s AND ended_at IS NULL
+        WHERE twitch_user_id = %s AND ended_at IS NULL AND accounting_uncertain=0
         ORDER BY started_at DESC
         LIMIT 1
     """, (twitch_user_id,))
@@ -314,9 +314,11 @@ def update_viewer_streak_on_redemption(twitch_user_id, viewer_twitch_id, user_na
     with get_connection() as conn, conn.cursor(dictionary=True) as cursor:
         cursor.execute('SELECT twitch_user_id FROM streamers WHERE twitch_user_id=%s FOR UPDATE', (twitch_user_id,))
         cursor.fetchone()
-        cursor.execute('SELECT rules_version FROM stream_sessions WHERE id=%s AND twitch_user_id=%s', (session_id,twitch_user_id))
+        cursor.execute('SELECT rules_version, started_at, ended_at, accounting_uncertain FROM stream_sessions WHERE id=%s AND twitch_user_id=%s', (session_id,twitch_user_id))
         session = cursor.fetchone()
-        if session and session['rules_version'] == 1:
+        from live_status import accounting_allowed, _now
+        if (session and session['rules_version'] == 1 and not session['accounting_uncertain']
+                and accounting_allowed(twitch_user_id, [session], _now())):
             cursor.execute("""INSERT INTO viewer_streaks
                 (twitch_user_id,viewer_twitch_id,user_name,reward_title,current_streak,longest_streak,last_session_id)
                 VALUES (%s,%s,%s,%s,1,1,%s)
@@ -1015,50 +1017,33 @@ def load_all_user_tokens():
 
 def refresh_access_token(twitch_user_id: str) -> str | None:
     """Exchange the stored refresh_token for a new access_token and persist it."""
-    conn = get_connection()
-    cursor = conn.cursor(dictionary=True)
-    cursor.execute(
-        "SELECT refresh_token FROM tokens WHERE twitch_user_id = %s",
-        (twitch_user_id,),
-    )
-    row = cursor.fetchone()
-    if not row:
-        cursor.close()
-        conn.close()
-        return None
-
-    refresh_token = _decrypt_token(row["refresh_token"])
-    res = requests.post("https://id.twitch.tv/oauth2/token", params={
-        "grant_type":    "refresh_token",
-        "refresh_token": refresh_token,
-        "client_id":     os.getenv("TWITCH_CLIENT_ID"),
-        "client_secret": os.getenv("TWITCH_CLIENT_SECRET"),
-    })
-
-    if res.status_code != 200:
-        cursor.close()
-        conn.close()
-        return None
-
-    data = res.json()
-    new_access  = data["access_token"]
-    new_refresh = data.get("refresh_token", refresh_token)
-
-    cursor.execute("""
-        UPDATE tokens SET access_token = %s, refresh_token = %s
-        WHERE twitch_user_id = %s
-    """, (_encrypt_token(new_access), _encrypt_token(new_refresh), twitch_user_id))
-    conn.commit()
-    cursor.close()
-    conn.close()
-    return new_access
+    with get_connection() as conn, conn.cursor(dictionary=True) as cursor:
+        cursor.execute('SELECT refresh_token FROM tokens WHERE twitch_user_id=%s', (twitch_user_id,))
+        row = cursor.fetchone()
+        if not row:
+            return None
+        refresh_token = _decrypt_token(row['refresh_token'])
+        res = requests.post('https://id.twitch.tv/oauth2/token', params={
+            'grant_type': 'refresh_token', 'refresh_token': refresh_token,
+            'client_id': os.getenv('TWITCH_CLIENT_ID'),
+            'client_secret': os.getenv('TWITCH_CLIENT_SECRET'),
+        }, timeout=5)
+        if res.status_code != 200:
+            return None
+        data = res.json()
+        new_access = data['access_token']
+        new_refresh = data.get('refresh_token', refresh_token)
+        cursor.execute('UPDATE tokens SET access_token=%s, refresh_token=%s WHERE twitch_user_id=%s',
+                       (_encrypt_token(new_access), _encrypt_token(new_refresh), twitch_user_id))
+        conn.commit()
+        return new_access
 
 
 def _ensure_broadcast_rules():
     with get_connection() as conn, conn.cursor() as cursor:
         columns = {
             'streak_recovery_attempts': [('baseline_streak', 'INT NOT NULL DEFAULT 0')],
-            'stream_sessions': [('rules_version', 'INT NOT NULL DEFAULT 1'), ('finalized_at', 'DATETIME DEFAULT NULL')],
+            'stream_sessions': [('accounting_uncertain', 'TINYINT(1) NOT NULL DEFAULT 0'), ('rules_version', 'INT NOT NULL DEFAULT 1'), ('finalized_at', 'DATETIME DEFAULT NULL')],
             'viewer_streaks': [('recovery_used', 'TINYINT(1) NOT NULL DEFAULT 0'),
                 ('free_recovery_closed', 'TINYINT(1) NOT NULL DEFAULT 0'),
                 ('recovery_reserved', 'VARCHAR(64) DEFAULT NULL'), ('free_recovery_pending', 'TINYINT(1) NOT NULL DEFAULT 0'), ('free_recovery_baseline', 'INT NOT NULL DEFAULT 0')],

@@ -293,6 +293,8 @@ def recovery_cycle(on_restored):
 def run_recovery_worker(stop_event, on_restored):
     while not stop_event.is_set():
         try:
+            from live_status import refresh_cycle
+            refresh_cycle()
             from broadcast_streaks import cycle
             cycle(on_restored)
             recovery_cycle(on_restored)

@@ -192,7 +192,7 @@ def _record_missing_stream(cursor, streamer_id, stream):
     started_at, ended_at = _utc_db(stream.started_at), _utc_db(stream.ended_at)
     cursor.execute("""
         SELECT id FROM stream_sessions
-        WHERE twitch_user_id = %s AND started_at < %s AND (ended_at IS NULL OR ended_at > %s)
+        WHERE twitch_user_id = %s AND accounting_uncertain=0 AND started_at < %s AND (ended_at IS NULL OR ended_at > %s)
         LIMIT 1 FOR UPDATE
     """, (streamer_id, ended_at, started_at))
     if cursor.fetchone():

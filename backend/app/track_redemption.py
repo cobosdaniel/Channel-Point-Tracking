@@ -270,6 +270,7 @@ def run_tracker_for_streamer(streamer, shutdown_event=None, record_recovery=None
             # ── Stream online ─────────────────────────────────────────────────
             elif sub_type == "stream.online":
                 started_at = datetime.fromisoformat(event.get("started_at", data["metadata"].get("message_timestamp", datetime.now(timezone.utc).isoformat())).replace("Z", "+00:00"))
+                from live_status import note_event
                 session_meta = classify_session(broadcaster_id, started_at)
 
                 db_session_id = save_stream_session(
@@ -281,8 +282,14 @@ def run_tracker_for_streamer(streamer, shutdown_event=None, record_recovery=None
                 )
 
                 active = get_active_session(broadcaster_id)
+                if db_session_id is None:
+                    note_event(broadcaster_id, True, data['metadata'].get('message_timestamp', started_at), started_at)
+                    notify_backend(broadcaster_id, 'stream_online', {'started_at': started_at.isoformat()})
+                    return
                 if not active or active['id'] != db_session_id:
                     return  # Delayed online retry for a broadcast already closed.
+
+                note_event(broadcaster_id, True, data['metadata'].get('message_timestamp', started_at), started_at)
 
                 logger.info(
                     "Stream ONLINE for %s (counts_toward_streak=%s, required_day=%s, day=%s)",
@@ -302,6 +309,7 @@ def run_tracker_for_streamer(streamer, shutdown_event=None, record_recovery=None
             elif sub_type == "stream.offline":
                 ended_at = datetime.fromisoformat(data["metadata"].get("message_timestamp", datetime.now(timezone.utc).isoformat()).replace("Z", "+00:00"))
 
+                from live_status import note_event
                 # Close the session and get back the closed row
                 closed_session = end_stream_session(broadcaster_id, ended_at)
 
@@ -309,6 +317,12 @@ def run_tracker_for_streamer(streamer, shutdown_event=None, record_recovery=None
                     logger.debug("Ignoring duplicate/stale OFFLINE for %s", broadcaster_id)
                     return
 
+                from live_status import resume_pending
+                resumed = resume_pending(broadcaster_id, ended_at)
+                if resumed is not None:
+                    notify_backend(broadcaster_id, 'stream_online', {'session_id': resumed})
+                    return
+                note_event(broadcaster_id, False, ended_at)
                 notify_backend(broadcaster_id, "stream_offline", {
                     "ended_at": ended_at.isoformat(),
                 })

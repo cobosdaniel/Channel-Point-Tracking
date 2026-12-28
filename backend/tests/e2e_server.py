@@ -57,6 +57,7 @@ class Harness:
         self.tracker = importlib.import_module('track_redemption')
         self.logic = importlib.import_module('broadcast_streaks')
         self.recovery = importlib.import_module('streak_recovery')
+        self.live_status = importlib.import_module('live_status')
         self.app = self.main.app
         # Test harness owns deterministic ticking; never connect a real EventSub worker.
         self.app.router.on_startup.clear()
@@ -69,7 +70,7 @@ class Harness:
             @classmethod
             def now(cls, tz=None):
                 return harness.now.replace(tzinfo=timezone.utc).astimezone(tz) if tz else harness.now
-        for module in (self.tracker, self.logic, self.recovery):
+        for module in (self.tracker, self.logic, self.recovery, self.live_status):
             self.stack.enter_context(patch.object(module, 'datetime', Clock))
         self.outbound = []
         self.notifications = []
@@ -84,6 +85,8 @@ class Harness:
             raise AssertionError('External network blocked in E2E harness: ' + url.split('?')[0])
         self.stack.enter_context(patch('requests.sessions.Session.request', guarded))
         self.stack.enter_context(patch.object(self.recovery, 'twitch_request', self.twitch))
+        self.real_fetch_stream = self.live_status.fetch_stream
+        self.stack.enter_context(patch.object(self.live_status, 'fetch_stream', self.fetch_stream))
         self.stack.enter_context(patch.object(self.main, 'fetch_custom_rewards', self.custom_rewards))
         self.sink = None
         for module in (self.tracker, self.main):
@@ -111,6 +114,10 @@ class Harness:
 
     def reset(self, current_streak=8):
         self.now = datetime(2026,1,5,12)
+        self.twitch_live = False
+        self.twitch_started_at = None
+        self.twitch_stream_id = 'fake-current-stream'
+        self.live_status.clear_cache()
         self.db.delete_streamer_account('9001')
         self.db.upsert_streamer('9001','e2e_streamer','e2e-client')
         self.db.save_tokens('9001','fake-access','fake-refresh',3600,['channel:manage:redemptions','channel:read:redemptions'])
@@ -173,6 +180,12 @@ class Harness:
         kind=payload['kind']
         event_id=payload.get('event_id') or uuid.uuid4().hex
         if kind in ('online','offline'):
+            duplicate_offline = (kind == 'offline' and self.twitch_live and self.twitch_started_at is not None
+                                 and datetime.fromisoformat(event_at.replace('Z','+00:00')).replace(tzinfo=None) <= self.twitch_started_at)
+            if not payload.get('received_at') and not duplicate_offline:
+                self.twitch_live = kind == 'online'
+                if self.twitch_live:
+                    self.twitch_started_at = datetime.fromisoformat(event_at.replace('Z','+00:00')).replace(tzinfo=None)
             typ='stream.'+kind
             event=dict(id=event_id,broadcaster_user_id='9001',started_at=event_at)
         else:
@@ -187,6 +200,7 @@ class Harness:
 
     def advance(self, at):
         self.time(at)
+        self.live_status.refresh_cycle(['9001'])
         self.logic.cycle(self.notify)
         self.recovery.recovery_cycle(self.notify)
         return dict(now=self.iso())
@@ -197,7 +211,29 @@ class Harness:
                     attempts=self.sql("SELECT * FROM streak_recovery_attempts WHERE twitch_user_id='9001'"),
                     notifications=self.notifications,redemptions=self.redemptions)
 
+    def fetch_stream(self, channel):
+        if self.twitch_live is None:
+            raise ValueError('Simulated Twitch unavailable')
+        if not self.twitch_live:
+            return None
+        return dict(stream_id=self.twitch_stream_id,started_at=self.twitch_started_at)
+
+    def set_twitch_status(self, payload):
+        self.twitch_live = payload['live']
+        if payload.get('started_at'):
+            self.twitch_started_at = datetime.fromisoformat(payload['started_at'].replace('Z','+00:00')).replace(tzinfo=None)
+        self.twitch_stream_id = payload.get('stream_id',self.twitch_stream_id)
+        self.live_status.invalidate('9001')
+        return {'ok': True}
+
     def routes(self):
+        @self.app.post('/__test/twitch-status')
+        def twitch_status(payload: dict):
+            return self.set_twitch_status(payload)
+        @self.app.post('/__test/expire-status')
+        def expire_status():
+            self.live_status.invalidate('9001')
+            return {'ok': True}
         @self.app.post('/__test/reset')
         def reset(payload: dict):
             return self.reset(payload.get('current_streak',8))

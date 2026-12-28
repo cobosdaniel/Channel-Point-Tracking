@@ -6,6 +6,7 @@ import StreakRules from "../components/StreakRules";
 import { ALL_TIME } from "../lib/dateFilter";
 import type { DateFilterState } from "../lib/dateFilter";
 import { apiFetch } from "../lib/apiFetch";
+import { useStreamStatus } from "../lib/useStreamStatus";
 import Autocomplete from "@mui/material/Autocomplete";
 import TextField from "@mui/material/TextField";
 import Box from "@mui/material/Box";
@@ -103,14 +104,6 @@ type ScheduleDay = {
   day:   string;
   start: string;
   end:   string;
-};
-
-type StreamStatus = {
-  live:           boolean;
-  session_id?:    number;
-  started_at?:    string;
-  required_day?:  boolean;
-  scheduled_day?: string | null;
 };
 
 // Shared card styles matching CRUD template structure with our color scheme
@@ -644,7 +637,6 @@ export default function Dashboard() {
 
   const [redemptions,  setRedemptions]  = useState<Redemption[]>([]);
   const [rewards, setRewards] = useState<Reward[]>([]);
-  const [streamStatus, setStreamStatus] = useState<StreamStatus>({ live: false });
 
   const [lbReward,    setLbReward]    = useState("");
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -655,6 +647,7 @@ export default function Dashboard() {
   const [streaks,       setStreaks]       = useState<StreakEntry[]>([]);
   const [streakLoading, setStreakLoading] = useState(false);
   const [streakRevision, setStreakRevision] = useState(0);
+  const { status: streamStatus, loading: statusLoading } = useStreamStatus(dashboardData.login, streakRevision);
   const [redemptionRevision, setRedemptionRevision] = useState(0);
   const streakRequestVersion = useRef(0);
 
@@ -784,14 +777,10 @@ export default function Dashboard() {
     let cancelled = false;
     const version = ++streakRequestVersion.current;
     setStreakLoading(true);
-    Promise.all([
-      apiFetch("/api/streaks").then((r) => r.ok ? r.json() : []),
-      apiFetch(`/api/public/${encodeURIComponent(dashboardData.login)}/status`).then((r) => r.ok ? r.json() : null),
-    ])
-      .then(([data, status]) => {
+    apiFetch("/api/streaks").then((r) => r.ok ? r.json() : [])
+      .then((data) => {
         if (!cancelled && version === streakRequestVersion.current) {
           setStreaks(data);
-          if (status) setStreamStatus(status);
         }
       })
       .catch(console.error)
@@ -881,11 +870,6 @@ export default function Dashboard() {
       } else if (msg.type === "stream_online") {
         streakRequestVersion.current += 1;
         setStreakRevision((revision) => revision + 1);
-        setStreamStatus({
-          live: true, session_id: msg.session_id,
-          started_at: msg.started_at, required_day: msg.required_day,
-          scheduled_day: msg.scheduled_day,
-        });
       } else if (msg.type === "streak_update") {
         // Invalidate older fetches before applying this live update.
         streakRequestVersion.current += 1;
@@ -904,7 +888,6 @@ export default function Dashboard() {
           return next.sort((a, b) => b.streak - a.streak);
         });
       } else if (msg.type === "stream_offline" || msg.type === "streaks_changed") {
-        if (msg.type === "stream_offline") setStreamStatus({ live: false });
         streakRequestVersion.current += 1;
         setStreakRevision((revision) => revision + 1);
       }
@@ -1106,6 +1089,10 @@ export default function Dashboard() {
             label={trackingEnabled ? "Tracking on" : "Tracking off"}
             sx={{ m: 0, "& .MuiFormControlLabel-label": { fontSize: "13px", color: "#a090c0" } }}
           />
+          {streamStatus.live !== true && (
+            <Chip label={statusLoading ? "Checking status…" : streamStatus.live === false ? "OFFLINE" : "Status unavailable"}
+              size="small" role="status" sx={{ color: "#b7a8d0", border: "1px solid rgba(255,255,255,0.2)" }} />
+          )}
           {streamStatus.live && (
             <Chip
               label="LIVE"
