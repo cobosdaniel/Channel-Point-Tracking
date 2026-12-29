@@ -1,23 +1,39 @@
 """Channel-scoped MySQL aggregates for the private dashboard."""
+from analytics_audience import audience_report, spend_report
 
 
-def _report(cur, channel, *, start, end, session_id, snapshot, details, live_id):
+def _event_scope(channel, start, end, session_id, snapshot):
     # Calendar ranges count by redemption time, including events with no valid
     # stream link. A whole-stream selection must verify both owners instead.
     events = "FROM redemptions r"
     conditions = ["r.twitch_user_id = %s", "r.recorded_at <= %s"]
     args = [channel, snapshot]
-    sessions = "s.twitch_user_id = %s"
-    session_args = [channel]
     if session_id is not None:
         events += " JOIN stream_sessions owner ON owner.id = r.session_id AND owner.twitch_user_id = r.twitch_user_id"
         conditions.append("r.session_id = %s")
         args.append(session_id)
-        sessions += " AND s.id = %s"
-        session_args.append(session_id)
     elif start is not None:
         conditions.extend(["r.redeemed_at >= %s", "r.redeemed_at < %s"])
         args.extend([start, end])
+    return events + " WHERE " + " AND ".join(conditions), args
+
+
+def audience_and_spend(cur, channel, report, *, start, end, session_id, snapshot, live_id):
+    events, args = _event_scope(channel, start, end, session_id, snapshot)
+    return {
+        "audience": audience_report(cur, channel, report, events, args, start, end, session_id, snapshot, live_id),
+        "spend": spend_report(cur, report, events, args),
+    }
+
+
+def _report(cur, channel, *, start, end, session_id, snapshot, details, live_id):
+    events, args = _event_scope(channel, start, end, session_id, snapshot)
+    sessions = "s.twitch_user_id = %s"
+    session_args = [channel]
+    if session_id is not None:
+        sessions += " AND s.id = %s"
+        session_args.append(session_id)
+    elif start is not None:
         # Include quiet overlapping streams as well as links whose event time
         # falls outside the recorded broadcast (e.g. a delayed offline notice).
         # An incomplete recording counts on its start date and dates with
@@ -27,7 +43,6 @@ def _report(cur, channel, *, start, end, session_id, snapshot, details, live_id)
                              (s.ended_at IS NULL AND (s.started_at >= %s OR
                                 (s.id = %s AND s.accounting_uncertain = 0 AND %s > %s))))))"""
         session_args.extend([end, start, start, live_id, snapshot, start])
-    events += " WHERE " + " AND ".join(conditions)
 
     cur.execute(f"""
         SELECT COUNT(*) AS total_events,

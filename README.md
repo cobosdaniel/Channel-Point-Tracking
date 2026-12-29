@@ -52,6 +52,17 @@ Date ranges include events without a stream. Per-stream averages use only linked
 - **Activity heatmap** groups events by elapsed live time in 15-minute intervals. Recorded reconnect gaps are removed. Events without an identifiable interval stay in totals and History. The heatmap lists how many it excluded.
 - **Compare streams** loads any two full broadcasts side by side across all dates. The main filter still controls the rest of the report and its CSV. Exports include participation counts, repeated use, the displayed overlap ranking and all available activity intervals.
 
+### Audience and channel points
+
+In **Analytics → Audience**, use the same date or stream selector as Community. Select a stream bar and **Open timeline** to see its activity in 15-minute UTC intervals. Times display in the report timezone. Very long blank intervals over a week are grouped to keep older reports manageable.
+
+- **Coverage** divides sampled time by confirmed live time. Each viewer count represents its UTC minute, clipped to the selected dates and actual live segments. Disconnects do not count toward live time. Missing samples leave gaps. A measured zero counts toward coverage.
+- **Average viewers** weights observations by duration. **Peak viewers** is the highest sampled value. Viewer-hours sum concurrent viewers multiplied by the observed time in hours. Rates per 100 viewer-hours use only redemptions during those same observed intervals. They do not measure unique viewers or conversion.
+- **Categories** groups observed activity by category ID, including an unknown group. Compare average viewers, viewer-hours, redemptions per observed hour and redemptions per 100 viewer-hours.
+- **Points spent** adds the original recorded price on each redemption. The report includes unlinked events, so its total can exceed the sum of its streams. Missing prices are counted separately. The amounts do not account for later refunds.
+
+**Community → Compare streams** includes these measures for both broadcasts. **Export CSV** includes observed time, known and unknown costs, categories and timeline intervals across the full selection.
+
 ## Live status
 
 The dashboard and public page verify current status with Twitch rather than treating an open historical broadcast row as proof that the channel is live. Status refreshes on page load, every thirty seconds, and when the page regains focus. The backend shares a per-channel request within each process and caches successful observations for thirty seconds; failed checks are cached for five seconds. Missing authorization, Twitch errors and browser request timeouts display **Status unavailable**, not a stale LIVE badge or a false offline claim. Leaderboards remain visible.
@@ -62,7 +73,7 @@ The isolated live-status browser checks are in `frontend/tests/e2e_live_status.p
 
 ### Analytics collection
 
-The status worker uses verified Twitch observations to save concurrent viewers, category ID and category name in `stream_samples` at most once per session per UTC minute. Only the latest tracked broadcast with a matching open segment is eligible. Offline periods and missing observations leave gaps. The first delivery of each redemption records its reward price in `redemptions.reward_cost` when available. Older rows remain unknown. These fields are reserved for future reports.
+The status worker uses verified Twitch observations to save concurrent viewers, category ID and category name in `stream_samples` at most once per session per UTC minute. Only the latest tracked broadcast with a matching open segment is eligible. Offline periods and missing observations leave gaps. The first delivery of each redemption records its reward price in `redemptions.reward_cost` when available. Older rows remain unknown.
 
 ### Private redemption history
 
@@ -186,6 +197,14 @@ Vite gives `.env.development.local` priority over `.env.development`, and it's g
 - The EventSub tracker runs as a background thread inside the backend process itself — no separate service to start.
 - Testing the full Twitch redemption flow requires going live and redeeming channel points on your own channel. The automated tests below verify broadcast and recovery rules without contacting Twitch.
 - `BACKEND_INTERNAL_URL` in `user_oauth.env.example` is important: without it, the local tracker thread reports events to the *production* backend instead of your local one.
+
+### Local analytics simulator
+
+Use a local MySQL server as described below and run `npm ci` in `frontend/fwitz_channel_points` first. From the repository root run `python backend/tests/phase4_preview.py` and open [the simulated dashboard](http://127.0.0.1:15177/dashboard/analytics). The preview builds the frontend in a temporary folder, signs in as a fake streamer, serves only local read requests and uses a new disposable schema. Stop with Ctrl+C to remove that schema.
+
+The replay generates eight streams relative to today, including a reconnect, a stream crossing midnight, a legacy stream without samples, missing observations, a measured zero, a retired reward, changed prices and an unlinked redemption. Select **30 days** for the main demo or **All time** to include the legacy stream.
+
+Run `python backend/tests/phase4_e2e.py` against local MySQL to check the API against raw records. With the preview running, use `python frontend/tests/phase4_browser.py` to verify the rendered charts, comparisons, filters and downloaded CSV. Set `STYLE_SCREENSHOTS` to a local folder to save screenshots. Both scripts use the same test dependencies as the checks below.
 
 ### Streak rule verification
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Alert, Autocomplete, Box, Button, ButtonBase, LinearProgress, Paper, Stack, Table, TableBody,
   TableCell, TableHead, TableRow, TextField,
@@ -7,13 +7,14 @@ import {
 import { filterButtonSx, theme } from "../theme";
 import { apiFetch } from "../lib/apiFetch";
 import {
-  analyticsCsv, analyticsQuery, calendarLabel, comparison, drilldown, INITIAL_RANGE,
+  analyticsCsv, analyticsQuery, audienceLabel, calendarLabel, comparison, coverageLabel, drilldown, INITIAL_RANGE,
   numberLabel, previousDates,
 } from "../lib/analytics";
 import type { Metrics, Range, Recap, Report, RewardRow, Stream } from "../lib/analytics";
 import { historyTime, sessionLabel } from "../lib/redemptionHistory";
 import type { Filters, Reward, Session } from "../lib/redemptionHistory";
 import CommunityPanel from "./Community";
+import AudiencePanel from "./Audience";
 
 type Props = { onHistory: (filters: Filters, snapshot: string) => void };
 type Format = (iso: string) => string;
@@ -138,7 +139,7 @@ function CompareStreams({ sessions, format, revision }: { sessions: Session[]; f
   const a = useReport({ ...INITIAL_RANGE, period: "session", session: second ? first : null }, revision + retry);
   const b = useReport({ ...INITIAL_RANGE, period: "session", session: second ?? null }, revision + retry);
   if (!second) return <Typography variant="body2">Record at least two streams to compare them.</Typography>;
-  const values: [string, (report: Report) => number | undefined][] = [
+  const values: [string, (report: Report) => string | number | null | undefined][] = [
     ["Redemptions", r => r.summary.total_events],
     ["Unique redeemers", r => r.summary.unique_viewers],
     ["First-time redeemers", r => r.community.first_time],
@@ -146,6 +147,14 @@ function CompareStreams({ sessions, format, revision }: { sessions: Session[]; f
     ["Check-in participants", r => r.community.checkins?.participants],
     ["Repeat check-ins", r => r.community.checkins?.repeat_participants],
     ["Beyond check-in", r => r.community.checkins?.also_redeemed],
+    ["Coverage", r => coverageLabel(r.audience.coverage_pct)],
+    ["Viewer-hours", r => r.audience.observed_seconds ? audienceLabel(r.audience.viewer_hours) : null],
+    ["Average viewers", r => audienceLabel(r.audience.average_viewers)],
+    ["Peak viewers", r => r.audience.peak_viewers],
+    ["Observed redemptions", r => r.audience.observed_seconds ? r.audience.observed_events : null],
+    ["Redemptions per 100 viewer-hours", r => audienceLabel(r.audience.events_per_100_viewer_hours)],
+    ["Known points spent", r => r.spend.known_points],
+    ["Unknown prices", r => r.spend.unknown_events],
   ];
   return (
     <Stack spacing={2}>
@@ -187,12 +196,15 @@ function CompareStreams({ sessions, format, revision }: { sessions: Session[]; f
                 <TableRow key={label}>
                   <TableCell component="th" scope="row">{label}</TableCell>
                   {[read(a.report!), read(b.report!)].map((value, i) => (
-                    <TableCell key={i} align="right">{value == null ? "—" : numberLabel(value)}</TableCell>
+                    <TableCell key={i} align="right">{typeof value === "number" ? numberLabel(value) : value ?? "—"}</TableCell>
                   ))}
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          <Typography variant="body2" color="text.secondary">
+            Rates use only redemptions during observed live intervals. A dash means the measure is unavailable.
+          </Typography>
           {(!a.report.community.checkins || !b.report.community.checkins) && (
             <Typography variant="body2" color="text.secondary">Check-in metrics require a configured check-in reward.</Typography>
           )}
@@ -439,6 +451,24 @@ export default function Analytics({ onHistory }: Props) {
   const format = (iso: string) => formatter.format(new Date(iso));
   const selected = range.period === "session" ? report?.streams[0] ?? range.session : null;
   const refresh = () => setRevision(n => n + 1);
+  const [beforeTimeline, setBeforeTimeline] = useState<Range>();
+  const focusAudience = useRef(false);
+
+  // A new range temporarily removes the report. Bring keyboard and scroll
+  // focus back to the chart after a timeline drill-down or its return trip.
+  useEffect(() => {
+    if (!report || !focusAudience.current) return;
+    focusAudience.current = false;
+    const title = document.getElementById("audience-title");
+    title?.focus({ preventScroll: true });
+    title?.scrollIntoView({ block: "start" });
+  }, [report]);
+
+  function selectRange(next: Range) {
+    focusAudience.current = false;
+    setBeforeTimeline(undefined);
+    setRange(next);
+  }
 
   function openHistory(stream: Session | null, reward?: Reward) {
     if (report) onHistory(drilldown(report, stream, reward), report.snapshot);
@@ -463,7 +493,7 @@ export default function Analytics({ onHistory }: Props) {
         </Box>
       </Box>
       {warning && <Alert severity="warning">{warning}</Alert>}
-      <FilterBar range={range} setRange={setRange} options={options} format={format} />
+      <FilterBar range={range} setRange={selectRange} options={options} format={format} />
       {error ? (
         <Alert severity="error" action={<Button onClick={refresh}>Retry</Button>}>{error}</Alert>
       ) : message ? (
@@ -483,6 +513,17 @@ export default function Analytics({ onHistory }: Props) {
       )}
       {report && (
         <>
+          <AudiencePanel report={report} zone={formatter.resolvedOptions().timeZone}
+            open={session => {
+              focusAudience.current = true;
+              setBeforeTimeline(range);
+              setRange({ ...range, period: "session", session });
+            }}
+            back={beforeTimeline ? () => {
+              focusAudience.current = true;
+              setRange(beforeTimeline);
+              setBeforeTimeline(undefined);
+            } : undefined} />
           <StreamBreakdown report={report} zone={formatter.resolvedOptions().timeZone} format={format} open={openHistory} />
           <Box sx={{ display: "grid", gap: 2, alignItems: "start",
             gridTemplateColumns: { xs: "minmax(0, 1fr)", md: report.recap ? "minmax(0, 2fr) minmax(280px, 1fr)" : "minmax(0, 1fr)" } }}>

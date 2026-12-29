@@ -98,6 +98,9 @@ def summary(channel: str, filters: AnalyticsFilter) -> dict:
         report = analytics_queries.breakdown(
             cur, channel, start=start, end=end, session_id=filters.session_id, snapshot=snapshot, live_id=live_id,
         )
+        audience = analytics_queries.audience_and_spend(
+            cur, channel, report, start=start, end=end, session_id=filters.session_id, snapshot=snapshot, live_id=live_id,
+        )
         completed = analytics_queries.completed(cur, channel, snapshot)
 
     rewards = {r["reward_id"]: r for r in options["rewards"]}
@@ -111,5 +114,6 @@ def summary(channel: str, filters: AnalyticsFilter) -> dict:
         "streams": [_stream({**row, "live": row["session_id"] == live_id}) for row in report["streams"]],
         "rewards": [{**rewards[row["reward_id"]], **row} for row in report["rewards"]],
         "community": report["community"],
+        **audience,
         "recap": _recap(completed),
     }

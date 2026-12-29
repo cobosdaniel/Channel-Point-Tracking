@@ -58,6 +58,7 @@ class AnalyticsTests(unittest.TestCase):
             },
         }
         self.sql.completed.return_value = []
+        self.sql.audience_and_spend.return_value = {"audience": {"observed_seconds": 15}, "spend": {"known_points": 0}}
 
     def get(self, **params):
         return self.client.get(PATH, params=params, headers={"Authorization": "Bearer valid"})
@@ -88,6 +89,10 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(data["rewards"], [dict(reward_id="id", reward_title="New",
                          previous_titles=["Old"], total_events=3, unique_viewers=2, repeat_viewers=1)])
         self.assertEqual(data["community"], self.sql.breakdown.return_value["community"])
+        self.assertEqual(data["spend"], {"known_points": 0})
+        self.assertEqual(data["audience"], {"observed_seconds": 15})
+        self.assertEqual(self.sql.audience_and_spend.call_args.args[1], "mine")
+        self.assertEqual(self.sql.audience_and_spend.call_args.kwargs, self.sql.breakdown.call_args.kwargs)
         for fn in (self.history.context, self.history.options, self.sql.metrics, self.sql.breakdown, self.sql.completed):
             self.assertEqual(fn.call_args.args[1], "mine")
         self.assertEqual(self.sql.metrics.call_args.kwargs["snapshot"], self.sql.breakdown.call_args.kwargs["snapshot"])
