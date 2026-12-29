@@ -11,7 +11,6 @@ import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import type { SxProps, Theme } from "@mui/material/styles";
 import { apiFetch } from "../lib/apiFetch";
 
 const correctionPath = "/api/stream-corrections";
@@ -32,7 +31,7 @@ type Report = {
 
 const statusLabels = { pending: "Pending review", approved: "Approved", rejected: "Rejected" };
 
-export default function StreamCorrections({ paperSx }: { paperSx: SxProps<Theme> }) {
+export default function StreamCorrections() {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<ReportKind>("missed_stream");
   const [startedAt, setStartedAt] = useState("");
@@ -107,14 +106,13 @@ export default function StreamCorrections({ paperSx }: { paperSx: SxProps<Theme>
 
   return (
     <>
-      <Button size="small" onClick={openForm} sx={{ mt: 1, color: "#c5bcff" }}>
+      <Button size="small" onClick={openForm} sx={{ mt: 1 }}>
         Request a correction
       </Button>
       <Dialog
         open={open}
         onClose={() => { if (!submitting) setOpen(false); }}
         aria-labelledby="stream-correction-title"
-        slotProps={{ paper: { sx: paperSx } }}
         fullWidth
         maxWidth="sm"
       >

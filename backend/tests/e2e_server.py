@@ -117,6 +117,7 @@ class Harness:
         self.twitch_live = False
         self.twitch_started_at = None
         self.twitch_stream_id = 'fake-current-stream'
+        self.twitch_sample = {}
         self.live_status.clear_cache()
         self.db.delete_streamer_account('9001')
         self.db.upsert_streamer('9001','e2e_streamer','e2e-client')
@@ -191,8 +192,11 @@ class Harness:
         else:
             typ='channel.channel_points_custom_reward_redemption.add'
             event=dict(id=event_id,user_id=payload.get('viewer_id','1001'),user_name=payload.get('user_name','Viewer'),
-                       reward=dict(id='recovery' if kind=='recovery' else 'check',title='Recovery' if kind=='recovery' else 'Check in'),
+                       reward=(dict(id='recovery',title='Recovery') if kind=='recovery' else
+                               dict(id=payload.get('reward_id','check'),title=payload.get('reward_title','Check in'))),
                        redeemed_at=event_at,status='unfulfilled')
+            if 'cost' in payload:
+                event['reward']['cost'] = payload['cost']
             if kind=='recovery' and not any(r['id']==event_id for r in self.redemptions):
                 self.redemptions.append({**event,'status':'UNFULFILLED'})
         self.callback(Mock(),json.dumps(dict(metadata=dict(message_type='notification',subscription_type=typ,message_timestamp=event_at),payload=dict(event=event))))
@@ -216,7 +220,8 @@ class Harness:
             raise ValueError('Simulated Twitch unavailable')
         if not self.twitch_live:
             return None
-        return dict(stream_id=self.twitch_stream_id,started_at=self.twitch_started_at)
+        return dict(stream_id=self.twitch_stream_id, started_at=self.twitch_started_at,
+                    user_id=channel, **self.twitch_sample)
 
     def set_twitch_status(self, payload):
         self.twitch_live = payload['live']

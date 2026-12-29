@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
-import { Link, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Link, NavLink, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 
 import Home from "./pages/Home";
-import Dashboard from "./pages/Dashboard";
 import PublicView from "./pages/PublicView";
-import PrivacyPolicy from "./pages/PrivacyPolicy";
-import TermsOfService from "./pages/TermsOfService";
 import ProtectedRoute from "./pages/ProtectedRoute";
 import Footer from "./components/Footer";
 import LoginModal from "./components/LoginModal";
 import { apiFetch, storeSessionToken, clearSessionToken } from "./lib/apiFetch";
+import "./pages/Dashboard.css";
+
+const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
+const TermsOfService = lazy(() => import("./pages/TermsOfService"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
 
 type User = {
   login: string;
@@ -45,12 +47,42 @@ function LegacyPublicViewRedirect() {
   return <Navigate to={`/${login ?? ""}`} replace />;
 }
 
+const dashboardPages = [
+  { label: "Overview", path: "/dashboard", icon: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" },
+  { label: "Analytics", path: "/dashboard/analytics", icon: "M3 3v18h18 M8 16v-5 M13 16V5 M18 16V8" },
+  { label: "History", path: "/dashboard/history", icon: "M3 4v6h6 M3 10a9 9 0 1 1 1 6 M12 7v5l3 2" },
+  { label: "Settings", path: "/dashboard/settings", icon: "M3 7h3 M12 7h9 M3 17h9 M18 17h3 M6 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M12 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0" },
+];
+
+function DashboardNavigation() {
+  const { section = "overview" } = useParams();
+  const currentPath = section === "overview" ? "/dashboard" : `/dashboard/${section}`;
+  return (
+    <nav className="dashboard-nav" aria-label="Dashboard pages">
+      <span className="dashboard-nav-title" aria-hidden="true">Dashboard</span>
+      {dashboardPages.map(({ label, path, icon }) => (
+        <Link key={path} to={path} className={currentPath === path ? "active" : ""}
+          aria-current={currentPath === path ? "page" : undefined}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={icon} />
+          </svg>
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 export default function App() {
   const API_BASE = import.meta.env.VITE_API_URL;
+  const { pathname, hash } = useLocation();
+  const inDashboard = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
 
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const profileTrigger = useRef<HTMLButtonElement>(null);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -116,7 +148,10 @@ export default function App() {
   useEffect(() => {
     if (!menuOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        profileTrigger.current?.focus();
+      }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
@@ -176,21 +211,25 @@ export default function App() {
       // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- stops click-outside propagation only, not an interactive action itself
       <div
         className="profile-menu-wrapper"
+        onBlur={e => {
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenuOpen(false);
+        }}
         style={{ position: "relative" }}
         onClick={(e) => e.stopPropagation()}
       >
         <button
           onClick={toggleMenu}
           className="profile-trigger"
-          aria-haspopup="menu"
+          aria-label={`Account menu for ${user.login}`}
+          ref={profileTrigger}
+          aria-controls={menuOpen ? "account-actions" : undefined}
           aria-expanded={menuOpen}
           style={{
             display: "flex",
             alignItems: "center",
             gap: "10px",
-            background: "rgba(255,255,255,0.08)",
             border: "1px solid rgba(255,255,255,0.12)",
-            color: "#fff",
+            color: "var(--text)",
             padding: "5px 10px 5px 6px",
             borderRadius: "999px",
             fontSize: "14px",
@@ -203,12 +242,12 @@ export default function App() {
               width: "28px",
               height: "28px",
               borderRadius: "50%",
-              background: "#9147ff",
+              background: "#772ce8",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               fontWeight: "700",
-              color: "#fff",
+              color: "var(--text)",
             }}
           >
             {user.login ? user.login.charAt(0).toUpperCase() : "U"}
@@ -220,15 +259,16 @@ export default function App() {
         {menuOpen && (
           <div
             className="profile-dropdown"
+            id="account-actions"
             style={{
               position: "absolute",
               top: "44px",
               right: 0,
               width: "220px",
-              background: "#1f1f23",
+              background: "var(--paper)",
               border: "1px solid rgba(255,255,255,0.1)",
               borderRadius: "14px",
-              boxShadow: "0 12px 30px rgba(0,0,0,0.35)",
+              boxShadow: "var(--card-shadow)",
               padding: "10px",
               zIndex: 1000,
             }}
@@ -240,8 +280,8 @@ export default function App() {
                 marginBottom: "8px",
               }}
             >
-              <div style={{ fontWeight: "700", color: "#fff" }}>{user.login}</div>
-              <div style={{ fontSize: "12px", opacity: 0.7, color: "#cfcfd2" }}>
+              <div style={{ fontWeight: "700", color: "var(--text)" }}>{user.login}</div>
+              <div style={{ fontSize: "12px", color: "var(--muted)" }}>
                 Broadcaster ID: {user.broadcaster_id}
               </div>
             </div>
@@ -251,8 +291,8 @@ export default function App() {
               style={{
                 display: "block",
                 padding: "10px 12px",
-                borderRadius: "10px",
-                color: "#fff",
+                borderRadius: "var(--control-radius)",
+                color: "var(--text)",
                 textDecoration: "none",
               }}
               onClick={() => setMenuOpen(false)}
@@ -267,7 +307,7 @@ export default function App() {
                 textAlign: "left",
                 marginTop: "6px",
                 padding: "10px 12px",
-                borderRadius: "10px",
+                borderRadius: "var(--control-radius)",
                 border: "none",
                 background: "transparent",
                 color: "#ff8f8f",
@@ -289,10 +329,10 @@ export default function App() {
                 textAlign: "left",
                 marginTop: "2px",
                 padding: "10px 12px",
-                borderRadius: "10px",
+                borderRadius: "var(--control-radius)",
                 border: "none",
                 background: "transparent",
-                color: "rgba(255,255,255,0.45)",
+                color: "var(--muted)",
                 cursor: "pointer",
                 fontWeight: "600",
                 fontSize: "13px",
@@ -329,20 +369,20 @@ export default function App() {
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- stops click-outside propagation only, not an interactive action itself */}
         <div
           style={{
-            background: "#1f1f23",
+            background: "var(--paper)",
             border: "1px solid rgba(255,255,255,0.1)",
-            borderRadius: "14px",
-            padding: "24px",
+            borderRadius: "var(--card-radius)",
+            padding: "var(--card-padding)",
             width: "90%",
             maxWidth: "420px",
-            boxShadow: "0 12px 30px rgba(0,0,0,0.35)",
+            boxShadow: "var(--card-shadow)",
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          <h2 id="delete-account-title" style={{ margin: "0 0 12px", color: "#fff", fontSize: "18px" }}>
+          <h2 id="delete-account-title" style={{ margin: "0 0 12px", color: "var(--text)", fontSize: "18px" }}>
             Delete your account?
           </h2>
-          <p style={{ color: "#cfcfd2", fontSize: "14px", lineHeight: 1.5, margin: "0 0 16px" }}>
+          <p style={{ color: "var(--muted)", fontSize: "14px", lineHeight: 1.5, margin: "0 0 16px" }}>
             This permanently deletes your streamer account and all data collected on your
             channel — redemption history, viewer streaks, point config, and stream sessions.
             This cannot be undone.
@@ -356,10 +396,10 @@ export default function App() {
               disabled={deleting}
               style={{
                 padding: "10px 16px",
-                borderRadius: "10px",
+                borderRadius: "var(--control-radius)",
                 border: "1px solid rgba(255,255,255,0.15)",
                 background: "transparent",
-                color: "#fff",
+                color: "var(--text)",
                 cursor: deleting ? "default" : "pointer",
                 fontWeight: "600",
               }}
@@ -371,9 +411,9 @@ export default function App() {
               disabled={deleting}
               style={{
                 padding: "10px 16px",
-                borderRadius: "10px",
+                borderRadius: "var(--control-radius)",
                 border: "none",
-                background: "#d32f2f",
+                background: "#bd2828",
                 color: "#fff",
                 cursor: deleting ? "default" : "pointer",
                 fontWeight: "600",
@@ -389,47 +429,25 @@ export default function App() {
   };
 
   return (
-    <div className="App">
-      <nav className="navbar">
-        <div className="brand">Fwitz Channel Points</div>
-
-        <ul
-          className="header"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "18px",
-            listStyle: "none",
-            margin: 0,
-            padding: 0,
-          }}
-        >
-          <li><Link to="/">Home</Link></li>
-          <li><Link to="/#about">About</Link></li>
-          <li><Link to="/#contact">Contact</Link></li>
-
-          {!loadingAuth && !user && (
-            <li>
-              <button
-                className="nav-login-btn"
-                onClick={() => setLoginModalOpen(true)}
-              >
-                Login
-              </button>
-            </li>
-          )}
-
-          {!loadingAuth && user && (
-            <li><Link to="/dashboard">Dashboard</Link></li>
-          )}
-
-          {!loadingAuth && user && (
-            <li style={{ listStyle: "none" }}>
-              {renderProfileMenu()}
-            </li>
-          )}
-        </ul>
-      </nav>
+    <div className={inDashboard ? "App studio" : "App"}>
+      <header className="navbar">
+        <Link className="brand" to="/" aria-label="Fwitz Channel Points home">Fwitz Channel Points</Link>
+        <nav aria-label="Main pages">
+          <ul className="header">
+            <li><Link to="/" aria-current={pathname === "/" && !hash ? "page" : undefined}
+              className={pathname === "/" && !hash ? "active" : ""}>Home</Link></li>
+            <li><Link to="/#about" aria-current={hash === "#about" ? "location" : undefined}
+              className={hash === "#about" ? "active" : ""}>About</Link></li>
+            <li><Link to="/#contact" aria-current={hash === "#contact" ? "location" : undefined}
+              className={hash === "#contact" ? "active" : ""}>Contact</Link></li>
+            {!loadingAuth && !user && (
+              <li><button className="nav-login-btn" onClick={() => setLoginModalOpen(true)}>Login</button></li>
+            )}
+            {!loadingAuth && user && <li><NavLink to="/dashboard">Dashboard</NavLink></li>}
+          </ul>
+        </nav>
+        {!loadingAuth && renderProfileMenu()}
+      </header>
 
       <ScrollToHash />
 
@@ -445,14 +463,19 @@ export default function App() {
           <Route path="/contact" element={<Navigate to="/#contact" replace />} />
           <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="/view/:login" element={<LegacyPublicViewRedirect />} />
-          <Route path="/privacy" element={<PrivacyPolicy />} />
-          <Route path="/terms" element={<TermsOfService />} />
+          <Route path="/privacy" element={<Suspense fallback={<p role="status">Loading…</p>}><PrivacyPolicy /></Suspense>} />
+          <Route path="/terms" element={<Suspense fallback={<p role="status">Loading…</p>}><TermsOfService /></Suspense>} />
 
           <Route
-            path="/dashboard"
+            path="/dashboard/:section?"
             element={
               <ProtectedRoute loading={loadingAuth} isAuthenticated={!!user}>
-                <Dashboard />
+                <div className="dashboard-layout">
+                  <DashboardNavigation />
+                  <Suspense fallback={<p role="status">Loading dashboard…</p>}>
+                    <Dashboard />
+                  </Suspense>
+                </div>
               </ProtectedRoute>
             }
           />

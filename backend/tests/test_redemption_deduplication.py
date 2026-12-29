@@ -27,6 +27,8 @@ def load_module(name, filename):
 class RedemptionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        sys.path.insert(0, str(APP))
+        cls.addClassCleanup(sys.path.remove, str(APP))
         # db.py initializes a pool and checks schema at import time. Substitute
         # the pool before importing so tests cannot touch a real database.
         env = dict(DB_HOST="test", DB_PORT="3306", DB_USER="test",

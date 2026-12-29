@@ -1,7 +1,7 @@
 from dotenv import load_dotenv
 load_dotenv("user_oauth.env")
 
-from fastapi import FastAPI, Request, HTTPException, Depends, status
+from fastapi import FastAPI, Request, Response, HTTPException, Depends, status
 from fastapi.responses import RedirectResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import WebSocket, WebSocketDisconnect, Query
@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 import httpx
 from tracker_manager import start_tracker, stop_all_trackers, stop_tracker
 from track_redemption import notify_backend
+import analytics_summary
+from live_status import prepare_report
+import redemption_history
 from stream_corrections import CorrectionConflict, CorrectionReport, list_reports, submit_report
 from streak_recovery import (
     MANAGE_SCOPE, TwitchRecoveryError, configure_recovery_reward, disable_recovery_reward,
@@ -159,6 +162,42 @@ async def get_redemptions(request: Request, user_id: str = Depends(get_current_u
     ]
 
 
+def history_channel(response: Response, user_id: str = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return user_id
+
+
+@app.get("/api/redemptions/history")
+@limiter.limit("60/minute")
+def search_redemptions(
+    request: Request,
+    filters: redemption_history.HistoryFilter = Query(),
+    user_id: str = Depends(history_channel),
+):
+    return redemption_history.search(user_id, filters)
+
+
+@app.get("/api/redemptions/history/options")
+@limiter.limit("60/minute")
+def redemption_options(
+    request: Request,
+    browser_timezone: str | None = Query(default=None, max_length=128),
+    user_id: str = Depends(history_channel),
+):
+    prepare_report(user_id)
+    return redemption_history.options(user_id, browser_timezone)
+
+
+@app.get("/api/redemptions/history/viewers")
+@limiter.limit("120/minute")
+def redemption_viewers(
+    request: Request,
+    q: redemption_history.ViewerText,
+    user_id: str = Depends(history_channel),
+):
+    return redemption_history.viewers(user_id, q)
+
+
 # ── Leaderboard ────────────────────────────────────────────────────────────────
 
 @app.get("/api/leaderboard")
@@ -193,6 +232,23 @@ async def get_leaderboard(
 
 
 # ── Analytics ──────────────────────────────────────────────────────────────────
+
+@app.get("/api/analytics/summary")
+@limiter.limit("60/minute")
+def analytics_report(
+    request: Request,
+    filters: analytics_summary.AnalyticsFilter = Query(),
+    user_id: str = Depends(history_channel),
+):
+    prepare_report(user_id)
+    return analytics_summary.summary(user_id, filters)
+
+
+@app.get("/api/analytics/recap")
+@limiter.limit("60/minute")
+def overview_recap(request: Request, user_id: str = Depends(history_channel)):
+    return analytics_summary.latest(user_id)
+
 
 @app.get("/api/analytics/redemptions-per-stream")
 @limiter.limit("60/minute")

@@ -68,9 +68,11 @@ def end(channel, at):
     with _connection() as conn, conn.cursor(dictionary=True) as cur:
         if not _lock(cur, channel):
             return None
-        cur.execute('SELECT * FROM stream_sessions WHERE twitch_user_id = %s AND ended_at IS NULL AND accounting_uncertain=0 ORDER BY started_at DESC LIMIT 1 FOR UPDATE', (channel,))
+        # A later completed broadcast must not expose an older missing offline
+        # boundary to a new offline event. Use the same order as get_active_session.
+        cur.execute('SELECT * FROM stream_sessions WHERE twitch_user_id = %s ORDER BY started_at DESC, id DESC LIMIT 1 FOR UPDATE', (channel,))
         row = cur.fetchone()
-        if not row:
+        if not row or row['ended_at'] is not None or row['accounting_uncertain']:
             return None
         pending = pending_online(channel)
         if pending and at >= pending[0]:

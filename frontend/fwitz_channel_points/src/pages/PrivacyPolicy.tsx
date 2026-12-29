@@ -1,72 +1,11 @@
 import { CONTACT_EMAIL } from "../components/socials";
+import { legalStyles as styles } from "./legalStyles";
 
 const EFFECTIVE_DATE = "August 8, 2026";
 
-const styles = {
-  wrap: {
-    maxWidth: "760px",
-    margin: "0 auto",
-    padding: "48px 24px 80px",
-    color: "#e6e6e9",
-    lineHeight: 1.65,
-  },
-  h1: {
-    fontSize: "clamp(28px, 4vw, 38px)",
-    marginBottom: "4px",
-    color: "#fff",
-  },
-  meta: {
-    color: "rgba(255,255,255,0.55)",
-    fontSize: "14px",
-    marginBottom: "28px",
-  },
-  notice: {
-    background: "rgba(145,71,255,0.1)",
-    border: "1px solid rgba(145,71,255,0.35)",
-    borderRadius: "12px",
-    padding: "14px 16px",
-    fontSize: "14px",
-    color: "#d8c9ff",
-    marginBottom: "36px",
-  },
-  h2: {
-    fontSize: "20px",
-    color: "#fff",
-    marginTop: "36px",
-    marginBottom: "10px",
-  },
-  h3: {
-    fontSize: "16px",
-    color: "#fff",
-    marginTop: "20px",
-    marginBottom: "8px",
-  },
-  p: {
-    color: "#cfcfd2",
-    fontSize: "15px",
-    marginBottom: "12px",
-  },
-  ul: {
-    color: "#cfcfd2",
-    fontSize: "15px",
-    marginBottom: "12px",
-    paddingLeft: "20px",
-  },
-  callout: {
-    background: "rgba(255,255,255,0.05)",
-    border: "1px solid rgba(255,255,255,0.1)",
-    borderRadius: "12px",
-    padding: "14px 16px",
-    fontSize: "14.5px",
-    color: "#cfcfd2",
-    margin: "12px 0",
-  },
-  a: { color: "#c4a4ff" },
-} as const;
-
 export default function PrivacyPolicy() {
   return (
-    <main style={styles.wrap}>
+    <main className="legal-page" style={styles.wrap}>
       <h1 style={styles.h1}>Privacy Policy</h1>
       <p style={styles.meta}>Effective {EFFECTIVE_DATE}</p>
 

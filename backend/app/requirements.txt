@@ -1,4 +1,5 @@
-fastapi
+fastapi>=0.115
+pydantic>=2
 uvicorn
 mysql-connector-python
 python-dotenv
