@@ -36,6 +36,7 @@ class ConcurrentSchemaStartupTests(unittest.TestCase):
                         cursor.execute(statement)
                 for table, columns in {
                     'stream_sessions': ('accounting_uncertain', 'rules_version', 'finalized_at'),
+                    'redemptions': ('recorded_at', 'reward_cost'),
                     'viewer_streaks': ('lost_at', 'lost_session_id', 'recovery_used',
                         'free_recovery_closed', 'recovery_reserved', 'free_recovery_pending',
                         'free_recovery_baseline'),
@@ -43,7 +44,11 @@ class ConcurrentSchemaStartupTests(unittest.TestCase):
                 }.items():
                     for column in columns:
                         cursor.execute(f'ALTER TABLE {table} DROP COLUMN {column}')
+                cursor.execute('ALTER TABLE redemptions DROP INDEX idx_redemptions_channel_viewer')
                 cursor.execute("INSERT INTO streamers (twitch_user_id,login,client_id) VALUES ('legacy','legacy','test')")
+                cursor.execute("""INSERT INTO redemptions
+                    (event_id,twitch_user_id,user_id,user_name,reward_id,reward_title,redeemed_at,status)
+                    VALUES ('before','legacy','v','Viewer','check','Check','2026-01-01 12:30:00','unfulfilled')""")
                 cursor.execute("""INSERT INTO viewer_streaks
                     (twitch_user_id,viewer_twitch_id,user_name,reward_title,current_streak,longest_streak)
                     VALUES ('legacy','viewer','Viewer','__streak__',8,12)""")
@@ -90,10 +95,19 @@ class ConcurrentSchemaStartupTests(unittest.TestCase):
             with admin.cursor() as cursor:
                 cursor.execute('SELECT current_streak,longest_streak FROM viewer_streaks')
                 self.assertEqual(cursor.fetchone(), (8, 12))
-                cursor.execute('SELECT rules_version,finalized_at FROM stream_sessions')
-                self.assertEqual(cursor.fetchone(), (1, None))
+                cursor.execute('SELECT rules_version,finalized_at,accounting_uncertain FROM stream_sessions')
+                self.assertEqual(cursor.fetchone(), (1, None, 0))
                 cursor.execute('SELECT COUNT(*) FROM stream_segments')
                 self.assertEqual(cursor.fetchone()[0], 0)
+                cursor.execute('SELECT COUNT(*) FROM stream_samples')
+                self.assertEqual(cursor.fetchone()[0], 0)
+                cursor.execute("SELECT reward_cost FROM redemptions WHERE event_id='before'")
+                self.assertIsNone(cursor.fetchone()[0])
+                cursor.execute("""SELECT event_id, redeemed_at, recorded_at <= UTC_TIMESTAMP(6)
+                    FROM redemptions FORCE INDEX (idx_redemptions_channel_viewer)
+                    WHERE twitch_user_id='legacy' AND user_id='v'""")
+                event, redeemed_at, included = cursor.fetchone()
+                self.assertEqual((event, str(redeemed_at), included), ('before', '2026-01-01 12:30:00', 1))
                 cursor.execute('SELECT IS_FREE_LOCK(%s)', (lock_name,))
                 self.assertEqual(cursor.fetchone()[0], 1)
         finally:

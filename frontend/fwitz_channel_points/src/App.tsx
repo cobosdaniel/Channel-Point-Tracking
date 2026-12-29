@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
-import { Link, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Link, NavLink, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 
 import Home from "./pages/Home";
-import Dashboard from "./pages/Dashboard";
 import PublicView from "./pages/PublicView";
-import PrivacyPolicy from "./pages/PrivacyPolicy";
-import TermsOfService from "./pages/TermsOfService";
 import ProtectedRoute from "./pages/ProtectedRoute";
 import Footer from "./components/Footer";
 import LoginModal from "./components/LoginModal";
 import { apiFetch, storeSessionToken, clearSessionToken } from "./lib/apiFetch";
+import "./pages/Dashboard.css";
+
+const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
+const TermsOfService = lazy(() => import("./pages/TermsOfService"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
 
 type User = {
   login: string;
@@ -47,6 +49,8 @@ function LegacyPublicViewRedirect() {
 
 export default function App() {
   const API_BASE = import.meta.env.VITE_API_URL;
+  const { pathname, hash } = useLocation();
+  const inDashboard = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
 
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
@@ -182,15 +186,15 @@ export default function App() {
         <button
           onClick={toggleMenu}
           className="profile-trigger"
+          aria-label={`Account menu for ${user.login}`}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           style={{
             display: "flex",
             alignItems: "center",
             gap: "10px",
-            background: "rgba(255,255,255,0.08)",
             border: "1px solid rgba(255,255,255,0.12)",
-            color: "#fff",
+            color: "var(--text)",
             padding: "5px 10px 5px 6px",
             borderRadius: "999px",
             fontSize: "14px",
@@ -203,12 +207,12 @@ export default function App() {
               width: "28px",
               height: "28px",
               borderRadius: "50%",
-              background: "#9147ff",
+              background: "#772ce8",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               fontWeight: "700",
-              color: "#fff",
+              color: "var(--text)",
             }}
           >
             {user.login ? user.login.charAt(0).toUpperCase() : "U"}
@@ -225,10 +229,10 @@ export default function App() {
               top: "44px",
               right: 0,
               width: "220px",
-              background: "#1f1f23",
+              background: "var(--paper)",
               border: "1px solid rgba(255,255,255,0.1)",
               borderRadius: "14px",
-              boxShadow: "0 12px 30px rgba(0,0,0,0.35)",
+              boxShadow: "var(--card-shadow)",
               padding: "10px",
               zIndex: 1000,
             }}
@@ -240,8 +244,8 @@ export default function App() {
                 marginBottom: "8px",
               }}
             >
-              <div style={{ fontWeight: "700", color: "#fff" }}>{user.login}</div>
-              <div style={{ fontSize: "12px", opacity: 0.7, color: "#cfcfd2" }}>
+              <div style={{ fontWeight: "700", color: "var(--text)" }}>{user.login}</div>
+              <div style={{ fontSize: "12px", color: "var(--muted)" }}>
                 Broadcaster ID: {user.broadcaster_id}
               </div>
             </div>
@@ -251,8 +255,8 @@ export default function App() {
               style={{
                 display: "block",
                 padding: "10px 12px",
-                borderRadius: "10px",
-                color: "#fff",
+                borderRadius: "var(--control-radius)",
+                color: "var(--text)",
                 textDecoration: "none",
               }}
               onClick={() => setMenuOpen(false)}
@@ -267,7 +271,7 @@ export default function App() {
                 textAlign: "left",
                 marginTop: "6px",
                 padding: "10px 12px",
-                borderRadius: "10px",
+                borderRadius: "var(--control-radius)",
                 border: "none",
                 background: "transparent",
                 color: "#ff8f8f",
@@ -289,10 +293,10 @@ export default function App() {
                 textAlign: "left",
                 marginTop: "2px",
                 padding: "10px 12px",
-                borderRadius: "10px",
+                borderRadius: "var(--control-radius)",
                 border: "none",
                 background: "transparent",
-                color: "rgba(255,255,255,0.45)",
+                color: "var(--muted)",
                 cursor: "pointer",
                 fontWeight: "600",
                 fontSize: "13px",
@@ -329,20 +333,20 @@ export default function App() {
         {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- stops click-outside propagation only, not an interactive action itself */}
         <div
           style={{
-            background: "#1f1f23",
+            background: "var(--paper)",
             border: "1px solid rgba(255,255,255,0.1)",
-            borderRadius: "14px",
-            padding: "24px",
+            borderRadius: "var(--card-radius)",
+            padding: "var(--card-padding)",
             width: "90%",
             maxWidth: "420px",
-            boxShadow: "0 12px 30px rgba(0,0,0,0.35)",
+            boxShadow: "var(--card-shadow)",
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          <h2 id="delete-account-title" style={{ margin: "0 0 12px", color: "#fff", fontSize: "18px" }}>
+          <h2 id="delete-account-title" style={{ margin: "0 0 12px", color: "var(--text)", fontSize: "18px" }}>
             Delete your account?
           </h2>
-          <p style={{ color: "#cfcfd2", fontSize: "14px", lineHeight: 1.5, margin: "0 0 16px" }}>
+          <p style={{ color: "var(--muted)", fontSize: "14px", lineHeight: 1.5, margin: "0 0 16px" }}>
             This permanently deletes your streamer account and all data collected on your
             channel — redemption history, viewer streaks, point config, and stream sessions.
             This cannot be undone.
@@ -356,10 +360,10 @@ export default function App() {
               disabled={deleting}
               style={{
                 padding: "10px 16px",
-                borderRadius: "10px",
+                borderRadius: "var(--control-radius)",
                 border: "1px solid rgba(255,255,255,0.15)",
                 background: "transparent",
-                color: "#fff",
+                color: "var(--text)",
                 cursor: deleting ? "default" : "pointer",
                 fontWeight: "600",
               }}
@@ -371,9 +375,9 @@ export default function App() {
               disabled={deleting}
               style={{
                 padding: "10px 16px",
-                borderRadius: "10px",
+                borderRadius: "var(--control-radius)",
                 border: "none",
-                background: "#d32f2f",
+                background: "#bd2828",
                 color: "#fff",
                 cursor: deleting ? "default" : "pointer",
                 fontWeight: "600",
@@ -389,47 +393,35 @@ export default function App() {
   };
 
   return (
-    <div className="App">
-      <nav className="navbar">
-        <div className="brand">Fwitz Channel Points</div>
-
-        <ul
-          className="header"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "18px",
-            listStyle: "none",
-            margin: 0,
-            padding: 0,
-          }}
-        >
-          <li><Link to="/">Home</Link></li>
-          <li><Link to="/#about">About</Link></li>
-          <li><Link to="/#contact">Contact</Link></li>
-
-          {!loadingAuth && !user && (
-            <li>
-              <button
-                className="nav-login-btn"
-                onClick={() => setLoginModalOpen(true)}
-              >
-                Login
-              </button>
-            </li>
-          )}
-
-          {!loadingAuth && user && (
-            <li><Link to="/dashboard">Dashboard</Link></li>
-          )}
-
-          {!loadingAuth && user && (
-            <li style={{ listStyle: "none" }}>
-              {renderProfileMenu()}
-            </li>
-          )}
-        </ul>
-      </nav>
+    <div className={inDashboard ? "App studio" : "App"}>
+      <header className="navbar">
+        <Link className="brand" to="/" aria-label="Fwitz Channel Points home">Fwitz Channel Points</Link>
+        {inDashboard ? (
+          <nav aria-label="Dashboard pages">
+            <ul className="header">
+              <li><NavLink to="/dashboard" end>Overview</NavLink></li>
+              <li><NavLink to="/dashboard/analytics">Analytics</NavLink></li>
+              <li><NavLink to="/dashboard/history">History</NavLink></li>
+              <li><NavLink to="/dashboard/settings">Settings</NavLink></li>
+            </ul>
+          </nav>
+        ) : (
+          <nav aria-label="Main pages">
+            <ul className="header">
+              <li><Link to="/" className={pathname === "/" && !hash ? "active" : ""}>Home</Link></li>
+              <li><Link to="/#about" className={hash === "#about" ? "active" : ""}>About</Link></li>
+              <li><Link to="/#contact" className={hash === "#contact" ? "active" : ""}>Contact</Link></li>
+              {!loadingAuth && !user && (
+                <li>
+                  <button className="nav-login-btn" onClick={() => setLoginModalOpen(true)}>Login</button>
+                </li>
+              )}
+              {!loadingAuth && user && <li><Link to="/dashboard">Dashboard</Link></li>}
+            </ul>
+          </nav>
+        )}
+        {!loadingAuth && renderProfileMenu()}
+      </header>
 
       <ScrollToHash />
 
@@ -445,14 +437,16 @@ export default function App() {
           <Route path="/contact" element={<Navigate to="/#contact" replace />} />
           <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="/view/:login" element={<LegacyPublicViewRedirect />} />
-          <Route path="/privacy" element={<PrivacyPolicy />} />
-          <Route path="/terms" element={<TermsOfService />} />
+          <Route path="/privacy" element={<Suspense fallback={<p role="status">Loading…</p>}><PrivacyPolicy /></Suspense>} />
+          <Route path="/terms" element={<Suspense fallback={<p role="status">Loading…</p>}><TermsOfService /></Suspense>} />
 
           <Route
-            path="/dashboard"
+            path="/dashboard/:section?"
             element={
               <ProtectedRoute loading={loadingAuth} isAuthenticated={!!user}>
-                <Dashboard />
+                <Suspense fallback={<p role="status">Loading dashboard…</p>}>
+                  <Dashboard />
+                </Suspense>
               </ProtectedRoute>
             }
           />

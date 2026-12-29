@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import {
   SOCIALS,
   TIP_LINK,
+  TWITCH_HANDLE,
   TWITCH_URL,
   CONTACT_EMAIL,
 } from "../components/socials";
@@ -199,7 +200,7 @@ export default function Home({ isAuthenticated }: HomeProps) {
     <main className="home">
       {/* ── Hero ─────────────────────────────────────────────── */}
       <section className="hero">
-        <span className="hero-eyebrow">✦ Live on Twitch</span>
+        <span className="hero-eyebrow">✦ @{TWITCH_HANDLE} on Twitch</span>
         <h1 className="hero-title">Fwitz</h1>
         <div className="hero-subtitle">Twitch streamer &amp; content creator</div>
         <p className="hero-text">

@@ -79,6 +79,69 @@ class BroadcastIntegrationTests(unittest.TestCase):
     def start(self, at):
         return self.logic.start(self.channel,at,'Mon',True,True)
 
+    def test_stream_samples_only_for_latest_open_tracked_session(self):
+        import stream_samples
+        sid = self.start(self.t)
+        live = dict(user_id=self.channel, viewer_count=0, game_id='42', game_name='Test',
+                    started_at=self.t.isoformat()+'Z')
+        self.assertFalse(stream_samples.save_sample('foreign', sid, {**live, 'user_id': 'foreign'}))
+        self.assertFalse(stream_samples.save_sample(self.channel, sid, {**live, 'user_id': 'foreign'}))
+        self.assertFalse(stream_samples.save_sample(self.channel, sid, {**live, 'viewer_count': -1}))
+        self.assertFalse(stream_samples.save_sample(self.channel, sid, {**live, 'started_at': self.t + timedelta(hours=1)}))
+        self.db.set_tracking_enabled(self.channel, False)
+        self.assertFalse(stream_samples.save_sample(self.channel, sid, live))
+        self.db.set_tracking_enabled(self.channel, True)
+        self.sql('UPDATE stream_sessions SET accounting_uncertain=1 WHERE id=%s', (sid,))
+        self.assertIsNone(self.db.get_active_session(self.channel))
+        self.assertFalse(stream_samples.save_sample(self.channel, sid, live))
+        self.sql('UPDATE stream_sessions SET accounting_uncertain=0 WHERE id=%s', (sid,))
+        # Pin both writes to one UTC minute even when the test straddles a minute boundary.
+        self.assertTrue(stream_samples.save_sample(self.channel, sid, live, checked_at=self.t))
+        self.assertFalse(stream_samples.save_sample(self.channel, sid, {**live, 'viewer_count': 19},
+                                                    checked_at=self.t + timedelta(seconds=59)))
+        self.assertEqual(self.sql('SELECT viewer_count,game_id,game_name FROM stream_samples WHERE session_id=%s',
+                                  (sid,)), [dict(viewer_count=0, game_id='42', game_name='Test')])
+        self.sql("""INSERT INTO stream_sessions (twitch_user_id,started_at,ended_at)
+                    VALUES (%s,%s,%s)""", (self.channel,self.t,self.t+timedelta(hours=1)))
+        self.assertIsNone(self.db.get_active_session(self.channel))
+        self.assertFalse(stream_samples.save_sample(self.channel, sid, live))
+        self.db.delete_streamer_account(self.channel)
+        self.assertEqual(self.sql('SELECT * FROM stream_samples WHERE session_id=%s', (sid,)), [])
+
+    def test_reconnected_history_and_samples_use_current_segment(self):
+        import history_queries
+        import stream_samples
+        sid = self.start(self.t)
+        self.logic.end(self.channel, self.t + timedelta(minutes=4))
+        resumed = self.t + timedelta(minutes=20)
+        self.assertEqual(self.start(resumed), sid)
+        live = dict(user_id=self.channel, viewer_count=12, started_at=self.t)
+        self.assertFalse(stream_samples.save_sample(self.channel, sid, live, checked_at=resumed))
+        self.assertTrue(stream_samples.save_sample(self.channel, sid, {**live, 'started_at': resumed},
+                                                   checked_at=resumed))
+
+        def sessions():
+            with self.db.get_connection() as conn, conn.cursor(dictionary=True) as cur:
+                return history_queries.options(cur, self.channel)['sessions']
+
+        with patch('live_status.accounting_allowed', return_value=True) as allowed:
+            self.assertEqual(sessions(), [dict(session_id=sid, started_at=self.t, ended_at=None, live=True)])
+            self.assertEqual(allowed.call_args.args[1], [dict(started_at=resumed, ended_at=None)])
+            self.sql('UPDATE stream_sessions SET accounting_uncertain=1 WHERE id=%s', (sid,))
+            self.assertEqual(sessions(), [dict(session_id=sid, started_at=self.t, ended_at=None, live=False)])
+
+    def test_redemption_cost_is_immutable_and_unknown_when_missing(self):
+        def save(event, **kwargs):
+            return self.db.save_redemption(event, self.channel, 'v', 'Viewer', 'r', 'Reward',
+                                           self.t, 'unfulfilled', **kwargs)
+        self.assertTrue(save('priced', reward_cost=321))
+        self.assertFalse(save('priced', reward_cost=999))
+        self.assertTrue(save('unspecified'))
+        self.assertTrue(save('invalid', reward_cost=-3))
+        rows = self.sql('SELECT event_id,reward_cost FROM redemptions WHERE twitch_user_id=%s', (self.channel,))
+        self.assertEqual({r['event_id']: r['reward_cost'] for r in rows},
+                         {'priced': 321, 'unspecified': None, 'invalid': None})
+
     def check(self, sid, at, viewer='v'):
         self.sql('INSERT INTO redemptions (event_id,twitch_user_id,user_id,user_name,reward_id,reward_title,redeemed_at,status,session_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)', (uuid.uuid4().hex,self.channel,viewer,viewer,'check','Check',at,'unfulfilled',sid))
 

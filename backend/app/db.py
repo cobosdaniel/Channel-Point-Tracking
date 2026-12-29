@@ -150,13 +150,17 @@ def save_tokens(twitch_user_id, access_token, refresh_token, expires_in, scopes)
 def save_redemption(
     event_id, twitch_user_id, user_id, user_name,
     reward_id, reward_title, redeemed_at, status,
-    session_id=None,
+    session_id=None, reward_cost=None,
 ) -> bool:
     """Return True only for a newly inserted, committed redemption.
 
     Deduplication relies on the unique event_id key in redemptions.
     Ignored inserts return False; database errors propagate to the caller.
     """
+    # Never infer past spend from current prices or let INSERT IGNORE coerce
+    # invalid cost metadata to zero. The redemption itself remains valid.
+    if type(reward_cost) is not int or not 0 <= reward_cost <= 4294967295:
+        reward_cost = None
     conn = get_connection()
     cursor = None
     try:
@@ -164,10 +168,10 @@ def save_redemption(
         cursor.execute("""
         INSERT IGNORE INTO redemptions
         (event_id, twitch_user_id, user_id, user_name,
-         reward_id, reward_title, redeemed_at, status, session_id)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+         reward_id, reward_title, redeemed_at, status, session_id, reward_cost)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (event_id, twitch_user_id, user_id, user_name,
-              reward_id, reward_title, redeemed_at, status, session_id))
+              reward_id, reward_title, redeemed_at, status, session_id, reward_cost))
         inserted = cursor.rowcount == 1
         conn.commit()
         return inserted
@@ -193,19 +197,19 @@ def end_stream_session(twitch_user_id, ended_at):
 
 
 def get_active_session(twitch_user_id):
-    """Return the currently open session for a streamer, or None."""
+    """An older missing offline event must never supersede a later broadcast."""
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     cursor.execute("""
         SELECT * FROM stream_sessions
-        WHERE twitch_user_id = %s AND ended_at IS NULL AND accounting_uncertain=0
-        ORDER BY started_at DESC
+        WHERE twitch_user_id = %s
+        ORDER BY started_at DESC, id DESC
         LIMIT 1
     """, (twitch_user_id,))
     row = cursor.fetchone()
     cursor.close()
     conn.close()
-    return row
+    return row if row and row["ended_at"] is None and not row["accounting_uncertain"] else None
 
 
 def get_redemptions_per_stream(
@@ -223,7 +227,7 @@ def get_redemptions_per_stream(
         SELECT ss.id AS session_id, ss.started_at, ss.ended_at,
                COUNT(r.event_id) AS redemption_count
         FROM stream_sessions ss
-        LEFT JOIN redemptions r ON r.session_id = ss.id
+        LEFT JOIN redemptions r ON r.session_id = ss.id AND r.twitch_user_id = ss.twitch_user_id
         WHERE ss.twitch_user_id = %s
     """
     params: list = [twitch_user_id]
@@ -1072,6 +1076,45 @@ def _ensure_broadcast_rules():
         conn.commit()
 
 
+def _ensure_redemption_history():
+    # Late EventSub deliveries can have an old redeemed_at. Use database
+    # insertion time to keep those out of an already open history search.
+    with get_connection() as conn, conn.cursor() as cursor:
+        changes = []
+        cursor.execute("""SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='redemptions'
+            AND COLUMN_NAME='recorded_at'""")
+        if cursor.fetchone() is None:
+            changes.append("ADD COLUMN recorded_at DATETIME(6) NOT NULL DEFAULT (UTC_TIMESTAMP(6))")
+        cursor.execute("""SELECT 1 FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='redemptions'
+            AND COLUMN_NAME='reward_cost'""")
+        if cursor.fetchone() is None:
+            changes.append("ADD COLUMN reward_cost INT UNSIGNED DEFAULT NULL")
+        cursor.execute("""SELECT 1 FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='redemptions'
+            AND INDEX_NAME='idx_redemptions_channel_viewer' LIMIT 1""")
+        if cursor.fetchone() is None:
+            changes.append("ADD INDEX idx_redemptions_channel_viewer (twitch_user_id, user_id, redeemed_at)")
+        if changes:
+            cursor.execute("ALTER TABLE redemptions " + ", ".join(changes))
+            conn.commit()
+
+
+def _ensure_stream_samples():
+    with get_connection() as conn, conn.cursor() as cursor:
+        cursor.execute("""CREATE TABLE IF NOT EXISTS stream_samples (
+            session_id INT NOT NULL,
+            sampled_at DATETIME NOT NULL,
+            viewer_count INT UNSIGNED NOT NULL,
+            game_id VARCHAR(64) DEFAULT NULL,
+            game_name VARCHAR(255) DEFAULT NULL,
+            PRIMARY KEY (session_id, sampled_at),
+            FOREIGN KEY (session_id) REFERENCES stream_sessions(id) ON DELETE CASCADE
+        )""")
+        conn.commit()
+
+
 def _initialize_schema():
     """Serialize startup DDL across API/tracker processes using this database.
 
@@ -1090,6 +1133,8 @@ def _initialize_schema():
         _ensure_sessions_table,
         _ensure_stream_correction_requests_table,
         _ensure_broadcast_rules,
+        _ensure_redemption_history,
+        _ensure_stream_samples,
     )
     with get_connection() as conn, conn.cursor() as cursor:
         # Keep the name below MySQL's 64-character limit even for long DB names.

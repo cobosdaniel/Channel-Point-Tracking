@@ -11,7 +11,6 @@ import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import type { SxProps, Theme } from "@mui/material/styles";
 import { apiFetch } from "../lib/apiFetch";
 
 const settingsPath = "/api/streak-recovery";
@@ -31,7 +30,7 @@ async function readSettings(response: Response): Promise<Settings> {
   throw new Error(typeof error.detail === "string" ? error.detail : "Twitch reward settings are unavailable.");
 }
 
-export default function StreakRecovery({ paperSx }: { paperSx: SxProps<Theme> }) {
+export default function StreakRecovery() {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [cost, setCost] = useState(String(defaultCost));
@@ -98,14 +97,13 @@ export default function StreakRecovery({ paperSx }: { paperSx: SxProps<Theme> })
 
   return (
     <>
-      <Button size="small" onClick={() => void openSettings()} sx={{ mt: 1, color: "#c5bcff" }}>
+      <Button size="small" onClick={() => void openSettings()} sx={{ mt: 1 }}>
         Streak restoration
       </Button>
       <Dialog
         open={open}
         onClose={() => { if (!busy) setOpen(false); }}
         aria-labelledby="streak-recovery-title"
-        slotProps={{ paper: { sx: paperSx } }}
         fullWidth
         maxWidth="xs"
       >

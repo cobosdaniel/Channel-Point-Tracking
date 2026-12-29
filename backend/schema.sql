@@ -55,8 +55,11 @@ CREATE TABLE IF NOT EXISTS redemptions (
     redeemed_at    DATETIME     NOT NULL,
     status         VARCHAR(32)  NOT NULL,
     session_id     INT          DEFAULT NULL,
+    recorded_at    DATETIME(6)  NOT NULL DEFAULT (UTC_TIMESTAMP(6)),
+    reward_cost    INT UNSIGNED DEFAULT NULL,
     KEY idx_redemptions_user_redeemed (twitch_user_id, redeemed_at),
     KEY idx_redemptions_user_reward   (twitch_user_id, reward_id),
+    KEY idx_redemptions_channel_viewer (twitch_user_id, user_id, redeemed_at),
     KEY idx_redemptions_session       (session_id),
     FOREIGN KEY (twitch_user_id) REFERENCES streamers(twitch_user_id) ON DELETE CASCADE,
     FOREIGN KEY (session_id) REFERENCES stream_sessions(id) ON DELETE SET NULL
@@ -139,5 +142,15 @@ CREATE TABLE IF NOT EXISTS stream_segments (
     started_at DATETIME NOT NULL,
     ended_at DATETIME DEFAULT NULL,
     UNIQUE KEY uq_segment_start (session_id, started_at),
+    FOREIGN KEY (session_id) REFERENCES stream_sessions(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS stream_samples (
+    session_id INT NOT NULL,
+    sampled_at DATETIME NOT NULL,
+    viewer_count INT UNSIGNED NOT NULL,
+    game_id VARCHAR(64) DEFAULT NULL,
+    game_name VARCHAR(255) DEFAULT NULL,
+    PRIMARY KEY (session_id, sampled_at),
     FOREIGN KEY (session_id) REFERENCES stream_sessions(id) ON DELETE CASCADE
 );

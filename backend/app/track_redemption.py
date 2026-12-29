@@ -229,7 +229,10 @@ def run_tracker_for_streamer(streamer, shutdown_event=None, record_recovery=None
                 status       = event.get("status", "unknown")
 
                 # Attach the active session id if a stream is live
+                from live_status import offline_between
                 active = get_active_session(broadcaster_id)
+                if active and active.get('started_at') and offline_between(broadcaster_id, active['started_at'], redeemed_at):
+                    active = None
                 db_session_id = active["id"] if active else None
 
                 logger.info("%s redeemed by %s (session=%s)", reward_title, user_name, db_session_id)
@@ -240,6 +243,7 @@ def run_tracker_for_streamer(streamer, shutdown_event=None, record_recovery=None
                     reward_id, reward_title,
                     redeemed_at, status,
                     session_id=db_session_id,
+                    reward_cost=event["reward"].get("cost"),
                 )
                 if not inserted:
                     logger.debug("Skipping uninserted redemption %s", event_id)

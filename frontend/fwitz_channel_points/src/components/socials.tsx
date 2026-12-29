@@ -12,7 +12,8 @@ export type Social = {
 // Business / contact details. Edit these in one place.
 export const CONTACT_EMAIL = "fwitzbusiness@gmail.com";
 export const TIP_LINK = "https://streamlabs.com/fwitz_1/tip";
-export const TWITCH_URL = "https://www.twitch.tv/fwitz_";
+export const TWITCH_HANDLE = "fwitz_";
+export const TWITCH_URL = "https://www.twitch.tv/" + TWITCH_HANDLE;
 
 const icon = (path: string): ReactNode => (
   <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
@@ -23,7 +24,7 @@ const icon = (path: string): ReactNode => (
 export const SOCIALS: Social[] = [
   {
     name: "Twitch",
-    handle: "fwitz_",
+    handle: TWITCH_HANDLE,
     href: TWITCH_URL,
     color: "#9146ff",
     icon: icon(

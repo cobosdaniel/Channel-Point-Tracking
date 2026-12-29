@@ -1,7 +1,7 @@
+import { useStreamStatus } from "../lib/useStreamStatus";
 import { useEffect, useState } from "react";
 import QuickDateFilter from "../components/QuickDateFilter";
 import StreakRules from "../components/StreakRules";
-import { useStreamStatus } from "../lib/useStreamStatus";
 import { ALL_TIME } from "../lib/dateFilter";
 import type { DateFilterState } from "../lib/dateFilter";
 import { useParams } from "react-router-dom";
@@ -10,9 +10,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import Paper from "@mui/material/Paper";
 import Divider from "@mui/material/Divider";
-import Chip from "@mui/material/Chip";
-import TextField from "@mui/material/TextField";
-import Autocomplete from "@mui/material/Autocomplete";
+import RewardDropdown from "../components/RewardDropdown";
 import List from "@mui/material/List";
 import ListItem from "@mui/material/ListItem";
 import ListItemText from "@mui/material/ListItemText";
@@ -21,7 +19,7 @@ import Alert from "@mui/material/Alert";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 
-const medalColors: Record<number, string> = { 1: "#FFD700", 2: "#C0C0C0", 3: "#CD7F32" };
+const medalColors: Record<number, string> = { 1: "#ffda77", 2: "#d1d1ee", 3: "#ecac89" };
 const medalLabel:  Record<number, string> = { 1: "1st",     2: "2nd",     3: "3rd"     };
 
 type Reward = {
@@ -51,24 +49,6 @@ type TrackerEntry = {
   count:     number;
 };
 
-const cardSx = {
-  background: "rgba(21, 18, 40, 0.95)",
-  border: "1px solid rgba(255,255,255,0.07)",
-  borderRadius: "12px",
-  overflow: "hidden",
-};
-
-const cardHeaderSx = {
-  px: 2.5,
-  py: 1.75,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  flexWrap: "wrap" as const,
-  gap: 1,
-  minHeight: 56,
-};
-
 function SectionCard({
   title,
   action,
@@ -79,61 +59,20 @@ function SectionCard({
   children: React.ReactNode;
 }) {
   return (
-    <Paper elevation={0} sx={cardSx}>
-      <Box sx={cardHeaderSx}>
-        <Typography variant="h6" sx={{ fontWeight: 600, color: "#f4ecff", fontSize: "15px" }}>
-          {title}
-        </Typography>
-        {action && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>{action}</Box>}
+    <Paper component="section" className="site-card public-card" elevation={0}>
+      <Box className="card-heading">
+        <Typography component="h2" variant="h6">{title}</Typography>
+        {action && <Box className="public-controls">{action}</Box>}
       </Box>
-      <Divider sx={{ borderColor: "rgba(255,255,255,0.07)" }} />
-      <Box sx={{ p: 2.5 }}>{children}</Box>
+      <Divider />
+      <Box sx={{ pt: 1 }}>{children}</Box>
     </Paper>
   );
 }
 
 function EmptyState({ message }: { message: string }) {
   return (
-    <Typography sx={{ color: "#a090c0", fontSize: "13px", py: 1 }}>{message}</Typography>
-  );
-}
-
-function RewardDropdown({
-  value,
-  options,
-  onChange,
-}: {
-  value: string;
-  options: Reward[];
-  onChange: (v: string) => void;
-}) {
-  const selectedReward = options.find((r) => r.id === value) ?? null;
-
-  return (
-    <Autocomplete
-      size="small"
-      options={options}
-      value={selectedReward}
-      onChange={(_: React.SyntheticEvent, newValue: Reward | null) => onChange(newValue?.id ?? "")}
-      getOptionLabel={(option: Reward) => option.title}
-      isOptionEqualToValue={(option: Reward, value: Reward) => option.id === value.id}
-      sx={{
-        width: 200,
-        "& .MuiInputBase-root": { color: "#f4ecff", background: "rgba(255,255,255,0.06)", fontSize: "12px" },
-        "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(255,255,255,0.12)" },
-        "& .MuiSvgIcon-root": { color: "#c5bcff" },
-      }}
-      renderInput={(params) => (
-        <TextField
-          {...params}
-          placeholder="Search rewards"
-          slotProps={{
-            ...params.slotProps,
-            htmlInput: { ...params.slotProps?.htmlInput, "aria-label": "Search rewards" },
-          }}
-        />
-      )}
-    />
+    <Typography sx={{ color: "text.secondary", fontSize: "13px", py: 1 }}>{message}</Typography>
   );
 }
 
@@ -219,7 +158,7 @@ export default function PublicView() {
   if (loading) {
     return (
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "60vh" }}>
-        <CircularProgress sx={{ color: "#8b7bff" }} />
+        <CircularProgress sx={{ color: "primary.main" }} />
       </Box>
     );
   }
@@ -235,37 +174,13 @@ export default function PublicView() {
   }
 
   return (
-    <Box component="main" sx={{ maxWidth: "800px", mx: "auto", px: 3, pt: 3, pb: 6 }}>
-      <Stack
-        direction="row"
-        sx={{ mb: 3, pb: 2.5, borderBottom: "1px solid rgba(255,255,255,0.07)", alignItems: "flex-start", justifyContent: "space-between" }}
-      >
-        <Typography variant="h4" sx={{ fontWeight: 700, color: "#f4ecff", fontSize: { xs: "22px", sm: "28px" } }}>
-          {login}
-        </Typography>
-        {status.live !== true && (
-          <Chip label={status.live === false ? "OFFLINE" : "Status unavailable"}
-            size="small" role="status" sx={{ color: "#b7a8d0", border: "1px solid rgba(255,255,255,0.2)" }} />
-        )}
-        {status.live && (
-          <Chip
-            label="LIVE"
-            size="small"
-            icon={
-              <span style={{
-                width: 7, height: 7, borderRadius: "50%",
-                background: "#fff", animation: "pulse 1.2s infinite",
-                marginLeft: 8,
-              }} />
-            }
-            sx={{
-              background: "#ff4040", color: "#fff", fontWeight: 700,
-              fontSize: "12px", height: 26,
-              "& .MuiChip-icon": { color: "#fff" },
-            }}
-          />
-        )}
-      </Stack>
+    <Box component="main" sx={{ maxWidth: "800px", mx: "auto", px: { xs: 1.75, sm: 3 }, pt: 3 }}>
+      <div className="public-heading">
+        <h1 className="hero-title">{login}</h1>
+        <span role="status" className={status.live ? "channel-status online" : "channel-status"}>
+          {status.live === true ? "LIVE" : status.live === false ? "OFFLINE" : "Status unavailable"}
+        </span>
+      </div>
 
       <Stack spacing={2}>
         <SectionCard
@@ -274,7 +189,7 @@ export default function PublicView() {
         >
           {pointsLoading ? (
             <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-              <CircularProgress size={24} sx={{ color: "#8b7bff" }} />
+              <CircularProgress size={24} sx={{ color: "primary.main" }} />
             </Box>
           ) : pointsEntries.length === 0 ? (
             <EmptyState message="No points earned yet." />
@@ -282,7 +197,7 @@ export default function PublicView() {
             <List disablePadding>
               {pointsEntries.map((entry, i) => {
                 const rank  = i + 1;
-                const color = medalColors[rank] ?? "#8b7bff";
+                const color = medalColors[rank] ?? "primary.main";
                 const label = medalLabel[rank]  ?? `#${rank}`;
                 return (
                   <ListItem
@@ -300,18 +215,18 @@ export default function PublicView() {
                     <ListItemText
                       primary={entry.user_name}
                       slotProps={{
-                        primary: { sx: { fontSize: "14px", fontWeight: 600, color: "#f4ecff" } },
+                        primary: { sx: { fontSize: "14px", fontWeight: 600, color: "text.primary", overflowWrap: "anywhere" } },
                       }}
                     />
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-                      <Typography sx={{ fontSize: "11px", color: "#6a5c80", display: "flex", gap: 1 }}>
+                      <Typography sx={{ fontSize: "12px", color: "text.secondary", display: "flex", flexWrap: "wrap", gap: 1 }}>
                         {entry.count_1st     > 0 && <span><span role="img" aria-label="1st place">🥇</span>×{entry.count_1st}</span>}
                         {entry.count_2nd     > 0 && <span><span role="img" aria-label="2nd place">🥈</span>×{entry.count_2nd}</span>}
                         {entry.count_3rd     > 0 && <span><span role="img" aria-label="3rd place">🥉</span>×{entry.count_3rd}</span>}
                         {entry.count_lurker  > 0 && <span><span role="img" aria-label="Lurker redemptions">👀</span>×{entry.count_lurker}</span>}
                         {entry.count_checkin > 0 && <span><span role="img" aria-label="Check-ins">✓</span>×{entry.count_checkin}</span>}
                       </Typography>
-                      <Typography sx={{ fontSize: "14px", fontWeight: 700, color }}>
+                      <Typography sx={{ fontSize: "14px", fontWeight: 700, color, whiteSpace: "nowrap" }}>
                         {entry.total_points}pts
                       </Typography>
                     </Stack>
@@ -337,7 +252,7 @@ export default function PublicView() {
             <EmptyState message="No redemptions tracked yet." />
           ) : trackerLoading ? (
             <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-              <CircularProgress size={24} sx={{ color: "#8b7bff" }} />
+              <CircularProgress size={24} sx={{ color: "primary.main" }} />
             </Box>
           ) : trackerEntries.length === 0 ? (
             <EmptyState message="No redemptions yet for this reward." />
@@ -345,7 +260,7 @@ export default function PublicView() {
             <List disablePadding>
               {trackerEntries.map((entry, i) => {
                 const rank  = i + 1;
-                const color = medalColors[rank] ?? "#8b7bff";
+                const color = medalColors[rank] ?? "primary.main";
                 const label = medalLabel[rank]  ?? `#${rank}`;
                 return (
                   <ListItem
@@ -363,10 +278,10 @@ export default function PublicView() {
                     <ListItemText
                       primary={entry.user_name}
                       slotProps={{
-                        primary: { sx: { fontSize: "14px", fontWeight: 600, color: "#f4ecff" } },
+                        primary: { sx: { fontSize: "14px", fontWeight: 600, color: "text.primary", overflowWrap: "anywhere" } },
                       }}
                     />
-                    <Typography sx={{ fontSize: "14px", fontWeight: 700, color }}>
+                    <Typography sx={{ fontSize: "14px", fontWeight: 700, color, whiteSpace: "nowrap" }}>
                       {entry.count}
                     </Typography>
                   </ListItem>
@@ -380,7 +295,7 @@ export default function PublicView() {
           <StreakRules />
           {streaksLoading ? (
             <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-              <CircularProgress size={24} sx={{ color: "#8b7bff" }} />
+              <CircularProgress size={24} sx={{ color: "primary.main" }} />
             </Box>
           ) : streaks.length === 0 ? (
             <EmptyState message="No check-ins yet." />
@@ -388,29 +303,29 @@ export default function PublicView() {
             <List disablePadding>
               {streaks.map((entry, i) => {
                 const streakColor =
-                  entry.streak >= 20 ? "#FFD700" :
+                  entry.streak >= 20 ? "#ffda77" :
                   entry.streak >= 10 ? "#ff8f8f" :
-                  entry.streak >= 5  ? "#8b7bff" : "#cbbce4";
+                  entry.streak >= 5  ? "primary.main" : "text.secondary";
                 return (
                   <ListItem
                     key={entry.user_name}
                     disableGutters
                     sx={{ px: 1, py: 0.75, borderRadius: "8px", mb: 0.5 }}
                   >
-                    <Typography sx={{ width: 28, fontSize: "12px", color: "#a090c0", flexShrink: 0 }}>
+                    <Typography sx={{ width: 28, fontSize: "12px", color: "text.secondary", flexShrink: 0 }}>
                       #{i + 1}
                     </Typography>
                     <ListItemText
                       primary={entry.user_name}
                       slotProps={{
-                        primary: { sx: { fontSize: "14px", fontWeight: 600, color: "#f4ecff" } },
+                        primary: { sx: { fontSize: "14px", fontWeight: 600, color: "text.primary", overflowWrap: "anywhere" } },
                       }}
                     />
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
                       <Typography sx={{ fontSize: "13px", fontWeight: 700, color: streakColor }}>
                         current: {entry.streak}
                       </Typography>
-                      <Typography sx={{ fontSize: "12px", color: "#a090c0" }}>
+                      <Typography sx={{ fontSize: "12px", color: "text.secondary" }}>
                         best: {entry.longest_streak}
                       </Typography>
                     </Stack>
