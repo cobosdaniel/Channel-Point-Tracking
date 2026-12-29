@@ -2,10 +2,12 @@
   box-sizing: border-box;
 }
 
-/* Shared column width for the navbar, page content and footer — one place
-   to make the whole site wider or narrower. */
+/* The header stays in place when entering or leaving the wider dashboard. */
 :root {
   --content-width: 1200px;
+  --sidebar-width: 188px;
+  --sidebar-gap: 24px;
+  --shell-width: calc(var(--content-width) + var(--sidebar-width) + var(--sidebar-gap));
   --reading-width: 960px;
   --card: rgba(21, 18, 40, 0.92);
   --card-radius: 24px;
@@ -45,6 +47,11 @@ a {
 }
 
 /* Navigation Bar */
+/* Keep focused controls clear of the sticky header. Hash targets have their own offset. */
+:where(.app-main, .site-footer) :focus { scroll-margin-top: 72px; }
+@media (max-width: 940px) {
+  :where(.app-main, .site-footer) :focus { scroll-margin-top: 116px; }
+}
 
 .navbar {
   position: sticky;
@@ -55,8 +62,7 @@ a {
   align-items: center;
   gap: 18px;
   min-height: 61px;
-  /* Side padding grows on wide screens so the nav lines up with the content column. */
-  padding: 10px max(24px, calc((100% - var(--content-width)) / 2 + 24px));
+  padding: 10px max(24px, calc((100% - var(--shell-width)) / 2 + 24px));
   background: #0e0b1b;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -77,6 +83,9 @@ button, input, select, textarea { font-family: inherit; }
 :where(a, button, input, summary):focus-visible { outline: 2px solid #e4dbff; outline-offset: 3px; }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
   font-size: 22px;
   font-weight: 800;
   background: var(--brand-gradient);
@@ -125,15 +134,27 @@ button, input, select, textarea { font-family: inherit; }
   color: var(--pink);
 }
 
-/* Hero */
+/* Home */
+.home {
+  width: 100%;
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 28px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
 
-.hero {
-  min-height: 78vh;
+.home .section-card {
+  margin: 0;
+  max-width: none;
+}
+
+.home .hero {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   align-items: center;
-  padding: 80px 20px 40px;
+  padding: clamp(28px, 4vw, 52px) var(--card-padding);
   text-align: center;
 }
 
@@ -148,25 +169,30 @@ button, input, select, textarea { font-family: inherit; }
   -webkit-text-fill-color: transparent;
 }
 
+.home .hero-title {
+  font-size: clamp(48px, 6vw, 76px);
+  background-image: var(--brand-gradient);
+}
+
 .hero-subtitle {
-  margin-top: 18px;
-  font-size: 28px;
-  color: var(--accent);
-  opacity: 0.9;
+  margin-top: 12px;
+  font-size: clamp(18px, 2vw, 22px);
+  font-weight: 700;
 }
 
 .hero-text {
-  margin-top: 20px;
-  max-width: 760px;
-  font-size: 18px;
-  line-height: 1.7;
+  margin: 12px 0 0;
+  max-width: 670px;
+  text-wrap: balance;
+  font-size: 16px;
+  line-height: 1.6;
   color: var(--muted);
 }
 
 .hero-actions {
   display: flex;
-  gap: 16px;
-  margin-top: 32px;
+  gap: 12px;
+  margin-top: 24px;
   flex-wrap: wrap;
   justify-content: center;
 }
@@ -281,13 +307,14 @@ button, input, select, textarea { font-family: inherit; }
 
 .section-title {
   margin: 0 0 14px;
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 800;
 }
 
 .section-text {
   color: var(--muted);
-  line-height: 1.7;
+  font-size: 15px;
+  line-height: 1.6;
 }
 
 @media (max-width: 940px) {
@@ -295,11 +322,6 @@ button, input, select, textarea { font-family: inherit; }
   .navbar nav { order: 3; width: 100%; }
   .navbar .header { justify-content: center; }
   .header li a, .nav-login-btn { display: block; padding: 6px 0; }
-}
-
-@media (max-width: 1008px) {
-  .home { padding-inline: 24px; }
-  .home .features { padding-inline: 0; }
 }
 
 @media (max-width: 600px) {
@@ -316,8 +338,7 @@ button, input, select, textarea { font-family: inherit; }
     gap: 4px;
   }
   .public-card .MuiListItem-root > .MuiStack-root > * { margin: 0; justify-content: flex-end; }
-  .home { padding-inline: 14px; }
-  .hero { padding-inline: 0; }
+  .home { padding: 18px 14px; gap: 14px; }
   .legal-page { margin: 20px auto; }
 }
 
@@ -332,16 +353,17 @@ button, input, select, textarea { font-family: inherit; }
     grid-template-columns: 1fr;
   }
 
-  .hero-subtitle {
-    font-size: 22px;
-  }
-
-  .hero-text {
-    font-size: 16px;
+  .hero-actions, .hero-actions a, .streamer-lookup-form button[type="submit"] {
+    width: 100%;
   }
 }
 
 .profile-trigger { background: rgba(255,255,255,.08); }
+.profile-dropdown {
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
 .profile-trigger:hover {
   background: rgba(255, 255, 255, 0.14);
 }
@@ -456,16 +478,10 @@ button, input, select, textarea { font-family: inherit; }
 }
 
 .hero-eyebrow {
-  display: inline-block;
-  margin-bottom: 18px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(145, 70, 255, 0.15);
-  border: 1px solid rgba(145, 123, 255, 0.35);
   color: var(--accent);
   font-weight: 600;
-  font-size: 13px;
-  letter-spacing: 0.04em;
+  font-size: 14px;
+  margin-bottom: 12px;
 }
 
 .section-eyebrow {
@@ -499,7 +515,7 @@ button, input, select, textarea { font-family: inherit; }
 }
 
 .tag {
-  padding: 7px 14px;
+  padding: 5px 11px;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
@@ -512,7 +528,7 @@ button, input, select, textarea { font-family: inherit; }
   background: rgba(145, 70, 255, 0.08);
   border: 1px solid rgba(145, 123, 255, 0.2);
   border-radius: 18px;
-  padding: 22px;
+  padding: var(--card-padding);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -549,16 +565,8 @@ button, input, select, textarea { font-family: inherit; }
 
 /* ── Features ─────────────────────────────────────────────────── */
 
-.features {
-  max-width: var(--reading-width);
-  margin: 40px auto;
-  padding: 10px 20px;
-}
-
 .features-head {
-  text-align: center;
-  max-width: 640px;
-  margin: 0 auto 28px;
+  margin: 12px 0 18px;
 }
 
 .feature-grid {

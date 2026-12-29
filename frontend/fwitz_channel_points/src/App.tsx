@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Routes, Route, Navigate, useLocation, useParams } from "react-router-dom";
 
 import Home from "./pages/Home";
@@ -47,6 +47,33 @@ function LegacyPublicViewRedirect() {
   return <Navigate to={`/${login ?? ""}`} replace />;
 }
 
+const dashboardPages = [
+  { label: "Overview", path: "/dashboard", icon: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" },
+  { label: "Analytics", path: "/dashboard/analytics", icon: "M3 3v18h18 M8 16v-5 M13 16V5 M18 16V8" },
+  { label: "History", path: "/dashboard/history", icon: "M3 4v6h6 M3 10a9 9 0 1 1 1 6 M12 7v5l3 2" },
+  { label: "Settings", path: "/dashboard/settings", icon: "M3 7h3 M12 7h9 M3 17h9 M18 17h3 M6 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M12 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0" },
+];
+
+function DashboardNavigation() {
+  const { section = "overview" } = useParams();
+  const currentPath = section === "overview" ? "/dashboard" : `/dashboard/${section}`;
+  return (
+    <nav className="dashboard-nav" aria-label="Dashboard pages">
+      <span className="dashboard-nav-title" aria-hidden="true">Dashboard</span>
+      {dashboardPages.map(({ label, path, icon }) => (
+        <Link key={path} to={path} className={currentPath === path ? "active" : ""}
+          aria-current={currentPath === path ? "page" : undefined}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={icon} />
+          </svg>
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 export default function App() {
   const API_BASE = import.meta.env.VITE_API_URL;
   const { pathname, hash } = useLocation();
@@ -55,6 +82,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const profileTrigger = useRef<HTMLButtonElement>(null);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -120,7 +148,10 @@ export default function App() {
   useEffect(() => {
     if (!menuOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+        profileTrigger.current?.focus();
+      }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
@@ -180,6 +211,9 @@ export default function App() {
       // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events -- stops click-outside propagation only, not an interactive action itself
       <div
         className="profile-menu-wrapper"
+        onBlur={e => {
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setMenuOpen(false);
+        }}
         style={{ position: "relative" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -187,7 +221,8 @@ export default function App() {
           onClick={toggleMenu}
           className="profile-trigger"
           aria-label={`Account menu for ${user.login}`}
-          aria-haspopup="menu"
+          ref={profileTrigger}
+          aria-controls={menuOpen ? "account-actions" : undefined}
           aria-expanded={menuOpen}
           style={{
             display: "flex",
@@ -224,6 +259,7 @@ export default function App() {
         {menuOpen && (
           <div
             className="profile-dropdown"
+            id="account-actions"
             style={{
               position: "absolute",
               top: "44px",
@@ -396,30 +432,20 @@ export default function App() {
     <div className={inDashboard ? "App studio" : "App"}>
       <header className="navbar">
         <Link className="brand" to="/" aria-label="Fwitz Channel Points home">Fwitz Channel Points</Link>
-        {inDashboard ? (
-          <nav aria-label="Dashboard pages">
-            <ul className="header">
-              <li><NavLink to="/dashboard" end>Overview</NavLink></li>
-              <li><NavLink to="/dashboard/analytics">Analytics</NavLink></li>
-              <li><NavLink to="/dashboard/history">History</NavLink></li>
-              <li><NavLink to="/dashboard/settings">Settings</NavLink></li>
-            </ul>
-          </nav>
-        ) : (
-          <nav aria-label="Main pages">
-            <ul className="header">
-              <li><Link to="/" className={pathname === "/" && !hash ? "active" : ""}>Home</Link></li>
-              <li><Link to="/#about" className={hash === "#about" ? "active" : ""}>About</Link></li>
-              <li><Link to="/#contact" className={hash === "#contact" ? "active" : ""}>Contact</Link></li>
-              {!loadingAuth && !user && (
-                <li>
-                  <button className="nav-login-btn" onClick={() => setLoginModalOpen(true)}>Login</button>
-                </li>
-              )}
-              {!loadingAuth && user && <li><Link to="/dashboard">Dashboard</Link></li>}
-            </ul>
-          </nav>
-        )}
+        <nav aria-label="Main pages">
+          <ul className="header">
+            <li><Link to="/" aria-current={pathname === "/" && !hash ? "page" : undefined}
+              className={pathname === "/" && !hash ? "active" : ""}>Home</Link></li>
+            <li><Link to="/#about" aria-current={hash === "#about" ? "location" : undefined}
+              className={hash === "#about" ? "active" : ""}>About</Link></li>
+            <li><Link to="/#contact" aria-current={hash === "#contact" ? "location" : undefined}
+              className={hash === "#contact" ? "active" : ""}>Contact</Link></li>
+            {!loadingAuth && !user && (
+              <li><button className="nav-login-btn" onClick={() => setLoginModalOpen(true)}>Login</button></li>
+            )}
+            {!loadingAuth && user && <li><NavLink to="/dashboard">Dashboard</NavLink></li>}
+          </ul>
+        </nav>
         {!loadingAuth && renderProfileMenu()}
       </header>
 
@@ -444,9 +470,12 @@ export default function App() {
             path="/dashboard/:section?"
             element={
               <ProtectedRoute loading={loadingAuth} isAuthenticated={!!user}>
-                <Suspense fallback={<p role="status">Loading dashboard…</p>}>
-                  <Dashboard />
-                </Suspense>
+                <div className="dashboard-layout">
+                  <DashboardNavigation />
+                  <Suspense fallback={<p role="status">Loading dashboard…</p>}>
+                    <Dashboard />
+                  </Suspense>
+                </div>
               </ProtectedRoute>
             }
           />

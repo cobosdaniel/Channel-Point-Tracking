@@ -31,6 +31,8 @@ A Twitch channel points redemption tracker and analytics dashboard for streamers
 
 ## Private dashboard
 
+Home, About, Contact and Dashboard stay in the header while you’re signed in. Use the sidebar to switch dashboard pages. On screens narrower than 1200 pixels, those links appear in a row above the report.
+
 | Page | What you can do |
 |---|---|
 | Overview <code>/dashboard</code> | Review the current or latest stream, the latest 50 redemptions and the reward tracker. Expand rankings to see up to 20 viewers. |

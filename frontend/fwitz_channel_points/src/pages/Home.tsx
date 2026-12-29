@@ -199,8 +199,8 @@ export default function Home({ isAuthenticated }: HomeProps) {
   return (
     <main className="home">
       {/* ── Hero ─────────────────────────────────────────────── */}
-      <section className="hero">
-        <span className="hero-eyebrow">✦ @{TWITCH_HANDLE} on Twitch</span>
+      <section className="section-card hero">
+        <span className="hero-eyebrow">@{TWITCH_HANDLE} on Twitch</span>
         <h1 className="hero-title">Fwitz</h1>
         <div className="hero-subtitle">Twitch streamer &amp; content creator</div>
         <p className="hero-text">
@@ -301,7 +301,7 @@ export default function Home({ isAuthenticated }: HomeProps) {
         <div className="feature-grid">
           {FEATURES.map((f) => (
             <div key={f.title} className="feature-card">
-              <div className="feature-icon">{f.icon}</div>
+              <div className="feature-icon" aria-hidden="true">{f.icon}</div>
               <h3 className="feature-title">{f.title}</h3>
               <p className="feature-text">{f.text}</p>
             </div>

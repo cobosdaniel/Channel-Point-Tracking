@@ -1,8 +1,76 @@
-.studio .app-main { min-width: 0; }
-.studio-main {
+.studio .app-main, .studio-main { min-width: 0; }
+.dashboard-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   max-width: var(--content-width);
-  margin: auto;
-  padding: 0 24px;
+  margin-inline: auto;
+  padding-inline: 24px;
+}
+.dashboard-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-self: start;
+  gap: 4px;
+  margin-top: 20px;
+  padding: 6px;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 16px;
+  box-shadow: var(--card-shadow);
+}
+.dashboard-nav-title { display: none; }
+.dashboard-nav a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 11px;
+}
+.dashboard-nav a:hover {
+  color: var(--text);
+  background: rgba(197,188,255,.08);
+}
+.dashboard-nav a.active {
+  color: var(--text);
+  background: linear-gradient(105deg, rgba(134,112,255,.30), rgba(185,120,253,.14));
+  box-shadow: inset 0 0 0 1px rgba(185,168,255,.23);
+}
+.dashboard-nav svg { flex-shrink: 0; }
+.dashboard-nav a.active svg { color: var(--pink); }
+@media (min-width: 1200px) {
+  /* Reserve space for the sidebar outside the existing report width. */
+  .dashboard-layout {
+    max-width: var(--shell-width);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    gap: var(--sidebar-gap);
+  }
+  .dashboard-nav {
+    position: sticky;
+    top: 89px;
+    grid-template-columns: 1fr;
+    gap: 6px;
+    margin-top: 28px;
+    padding: 12px;
+    border-radius: 20px;
+  }
+  .dashboard-nav-title {
+    display: block;
+    padding: 10px 12px 8px;
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .11em;
+    text-transform: uppercase;
+  }
+  .dashboard-nav a { justify-content: flex-start; padding: 12px; gap: 12px; }
+}
+@media (max-height: 390px) {
+  .dashboard-nav { position: static; }
 }
 .channel-heading, .channel-identity, .studio-section-heading, .feed-info,
 .point-mappings > div, .recap-strip {
@@ -99,7 +167,7 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.studio-feed li { grid-template-columns: minmax(0,1fr) minmax(0,1.2fr) auto; padding-right: 12px; }
+.studio-feed li { grid-template-columns: repeat(2, minmax(0,1fr)) auto; padding-right: 12px; }
 .studio-feed li span { color: var(--accent); }
 .studio-rankings { margin-top: 14px; }
 .studio-rankings li { grid-template-columns: 30px minmax(0,1fr) auto; }
@@ -125,7 +193,15 @@
   .recap-counts { flex: 1 0 100%; order: 3; justify-content: flex-start; gap: 22px; }
 }
 @media(max-width: 600px) {
-  .studio-main { padding-inline: 14px; }
+  .dashboard-layout { padding-inline: 14px; }
+  .dashboard-nav { gap: 2px; padding: 4px; margin-top: 12px; }
+  .dashboard-nav a {
+    flex-direction: column;
+    padding: 7px 0;
+    gap: 4px;
+    font-size: clamp(11px, 3.2vw, 13px);
+  }
+  .dashboard-nav svg { width: 18px; height: 18px; }
   .channel-heading { padding: 16px 0; gap: 6px; }
   .channel-heading h1, .public-heading h1 { font-size: 24px; }
   .channel-identity { gap: 5px; }

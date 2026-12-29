@@ -45,14 +45,15 @@ def run():
               return [s.backgroundColor, s.borderRadius, s.border, s.boxShadow, s.fontFamily]
             }""")
 
-        for width in [1360, 375, 320]:
+        for width in [1360, 1200, 1024, 375, 320]:
             page.set_viewport_size({"width": width, "height": 900})
             page.goto(UI + "/")
             page.evaluate("localStorage.removeItem('session_token')")
             page.reload()
             login = page.get_by_role("button", name="Login", exact=True)
             expect(login).to_be_visible()
-            home = card_style(check("home", ".section-card"))
+            home = card_style(check("home", ".hero"))
+            assert home == card_style(page.locator("#about"))
             expect(page.locator(".hero-eyebrow")).not_to_contain_text("Live on Twitch")
             login.click()
             check("login", ".modal-card")
@@ -77,6 +78,9 @@ def run():
             check("dates", "input[type=month]")
             page.evaluate("token => localStorage.setItem('session_token',token)", seed["token"])
             styles = {"public": public, "home": home}
+            main = page.get_by_role("navigation", name="Main pages")
+            nav = page.get_by_role("navigation", name="Dashboard pages")
+            dashboard = main.get_by_role("link", name="Dashboard", exact=True)
             for name, path, selector in [
                 ("overview", "/dashboard", ".studio-card"),
                 ("analytics", "/dashboard/analytics", ".report-card"),
@@ -85,9 +89,28 @@ def run():
                 ("privacy", "/privacy", ".legal-page"),
                 ("terms", "/terms", ".legal-page"),
             ]:
-                page.goto(UI + path)
+                if path.startswith("/dashboard/"):
+                    link = nav.get_by_role("link", name=name.title(), exact=True)
+                    link.focus()
+                    page.keyboard.press("Enter")
+                    expect(page).to_have_url(UI + path)
+                else:
+                    page.goto(UI + path)
                 if path.startswith("/dashboard"):
-                    expect(page.locator(".navbar .active")).to_have_text(name.title())
+                    expect(main.get_by_role("link")).to_have_text(["Home", "About", "Contact", "Dashboard"])
+                    expect(dashboard).to_have_attribute("aria-current", "page")
+                    expect(nav.locator('[aria-current="page"]')).to_have_text(name.title())
+                    expect(nav.get_by_role("link")).to_have_text(["Overview", "Analytics", "History", "Settings"])
+                    for link in main.get_by_role("link").all() + nav.get_by_role("link").all():
+                        expect(link).to_be_in_viewport()
+                    sidebar = nav.bounding_box()
+                    content = page.locator(".studio-main").bounding_box()
+                    if width >= 1200:
+                        assert sidebar["x"] + sidebar["width"] <= content["x"], width
+                    else:
+                        assert sidebar["y"] + sidebar["height"] <= content["y"], width
+                else:
+                    expect(nav).to_have_count(0)
                 if name == "overview":
                     expect(page.get_by_text("Last stream", exact=True)).to_be_visible()
                 if name == "history":
@@ -103,6 +126,18 @@ def run():
                         day.click()
                     page.get_by_role("button", name="Set window", exact=True).first.click()
                     check("schedule", ".schedule-time")
+            header_x = dashboard.bounding_box()["x"]
+            dashboard.click()
+            for section in ("About", "Contact", "Home"):
+                expect(nav).to_be_visible()
+                assert dashboard.bounding_box()["x"] == header_x, width
+                main.get_by_role("link", name=section, exact=True).click()
+                expect(nav).to_have_count(0)
+                target = ".hero" if section == "Home" else "#" + section.lower()
+                expect(page.locator(target)).to_be_in_viewport()
+                dashboard.click()
+                expect(page).to_have_url(UI + "/dashboard")
+                expect(nav.locator('[aria-current="page"]')).to_have_text("Overview")
             for name, style in styles.items():
                 if style != styles["analytics"]:
                     errors.append((width, name, style, styles["analytics"]))
